@@ -2978,6 +2978,7 @@
       $('sumAvg').textContent = `${avgKm.toFixed(2)} km`;
       $('sumTotal').textContent = `${totalKm.toFixed(1)} km`;
 
+      const ranks = computeNearestRanks(state.results);
       const list = getFilteredSortedResults();
       const container = $('resultList');
 
@@ -2991,6 +2992,8 @@
           const isSel = origIdx === state.selectedIdx;
           const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
           const mins = Math.max(1, Math.round(r.durationMin));
+          const rankNum = ranks[origIdx];
+          const rankBadge = `<span class="pill" style="background:var(--origin-soft);color:var(--origin);" title="Urutan terdekat dalam grup ${escapeHtml(r.a.ref || 'semua')}">#${rankNum}</span>`;
           const skipBadge = r.excludedCount > 0
             ? `<span class="pill" title="Kandidat Far End dengan Ref sama yang otomatis dilewati">${r.excludedCount} diskip (≠)</span>`
             : '';
@@ -3008,6 +3011,7 @@
               </div>
               <div class="result-meta">
                 <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                  ${rankBadge}
                   <span class="${pillCls}">${escapeHtml(r.engine)}</span>
                   ${skipBadge}
                 </span>
@@ -3056,10 +3060,48 @@
     /* =====================================================================
        Export Excel (.xlsx) & CSV
     ===================================================================== */
+    function computeNearestRanks(results) {
+      const metric = $('selMetric') ? $('selMetric').value : 'distance';
+      const groups = new Map();
+      results.forEach((r, idx) => {
+        const key = (r.a.ref || '').trim().toLowerCase() || '__all__';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push({ r, idx });
+      });
+      const ranks = new Array(results.length).fill(1);
+      groups.forEach((items) => {
+        items.sort((x, y) => {
+          const primary = metric === 'duration'
+            ? (x.r.durationMin - y.r.durationMin)
+            : (x.r.distanceKm - y.r.distanceKm);
+          if (Math.abs(primary) > 1e-9) return primary;
+          const secondary = metric === 'duration'
+            ? (x.r.distanceKm - y.r.distanceKm)
+            : (x.r.durationMin - y.r.durationMin);
+          if (Math.abs(secondary) > 1e-9) return secondary;
+          return x.r.straightKm - y.r.straightKm || x.idx - y.idx;
+        });
+        items.forEach((item, pos) => {
+          ranks[item.idx] = pos + 1;
+        });
+      });
+      return ranks;
+    }
+
     function buildExportAoA() {
+      const ranks = computeNearestRanks(state.results);
+      const indexed = state.results.map((r, i) => ({ r, i, rank: ranks[i] }));
+      indexed.sort((x, y) => {
+        const ga = (x.r.a.ref || '').trim().toLowerCase();
+        const gb = (y.r.a.ref || '').trim().toLowerCase();
+        if (ga !== gb) return ga.localeCompare(gb);
+        return x.rank - y.rank || x.i - y.i;
+      });
+
       const header = [
         'No',
         'Ref Awal (A)',
+        'No Urutan Terdekat',
         'Label Awal',
         'Koord Awal',
         'Lat Awal',
@@ -3078,9 +3120,10 @@
         'Status',
         'Link Google Maps Rute',
       ];
-      const body = state.results.map((r, i) => [
-        i + 1,
+      const body = indexed.map(({ r, rank }, rowIdx) => [
+        rowIdx + 1,
         r.a.ref || '',
+        rank,
         r.a.label,
         r.a.raw,
         Number(r.a.lat.toFixed(6)),
@@ -3133,8 +3176,8 @@
       if (typeof XLSX !== 'undefined') {
         const ws = XLSX.utils.aoa_to_sheet(aoa);
         ws['!cols'] = [
-          { wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
-          { wch: 16 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 5 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 18 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
           { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
         ];
 
@@ -3225,11 +3268,13 @@
       </Placemark>`;
       }).join('');
 
-      const routePlacemarks = state.results.map((r) => {
+      const ranks = computeNearestRanks(state.results);
+      const routePlacemarks = state.results.map((r, idx) => {
         const coords = (r.geometry?.length ? r.geometry : [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]])
           .map(([lat, lng]) => `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)},0`)
           .join(' ');
-        const routeName = `${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`;
+        const rankNum = ranks[idx];
+        const routeName = `#${rankNum} ${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`;
         const refRow = (r.a.ref || r.b.ref)
           ? `<br/><b>Ref:</b> ${escapeHtml(r.a.ref || '-')} → ${escapeHtml(r.b.ref || '-')}`
           : '';
@@ -3240,7 +3285,7 @@
       <Placemark>
         <name>${escapeXml(routeName)}</name>
         <styleUrl>${r.isFallback ? '#routeFallback' : '#routeOk'}</styleUrl>
-        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b>${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>No Urutan Terdekat:</b> #${rankNum}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
         <LineString>
           <tessellate>1</tessellate>
           <coordinates>${coords}</coordinates>
