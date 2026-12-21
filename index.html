@@ -1,0 +1,3148 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RuteKu — Pencari Titik Terdekat Berbasis Rute Jalan</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Ccircle cx='9' cy='22' r='3.2' fill='none' stroke='%23fff' stroke-width='2.4'/%3E%3Ccircle cx='23' cy='10' r='3.2' fill='none' stroke='%23fff' stroke-width='2.4'/%3E%3Cpath d='M12.2 22h7.3a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7h7.3' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="Upload file Excel (.xlsx) atau CSV berisi titik asal (Kolom A) dan kandidat tujuan (Kolom B), cari titik terdekat berdasarkan rute jalan raya mobil atau motor, lihat garis rutenya di peta, dan export ke Excel." />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet CSS (with fallback) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+    onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';"
+  />
+
+  <style>
+    :root {
+      --bg: #f3f5f8;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --surface-muted: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --ink: #0f172a;
+      --ink-secondary: #334155;
+      --ink-muted: #64748b;
+      --ink-soft: #94a3b8;
+
+      --primary: #0f766e;
+      --primary-hover: #0d9488;
+      --primary-soft: #f0fdfa;
+      --primary-border: #99f6e4;
+
+      --origin: #2563eb;
+      --origin-soft: #eff6ff;
+      --target: #059669;
+      --target-soft: #ecfdf5;
+      --motor: #b45309;
+      --motor-soft: #fffbeb;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --warn: #d97706;
+      --warn-soft: #fffbeb;
+
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.14);
+
+      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+      --header-h: 60px;
+      --sidebar-w: 440px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      color: var(--ink);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Header */
+    .app-header {
+      height: var(--header-h);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      z-index: 30;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+    }
+
+    .brand-text {
+      min-width: 0;
+    }
+
+    .brand-text h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-text p {
+      margin: 1px 0 0;
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.08s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-subtle);
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(15, 118, 110, 0.22);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+      color: #ffffff;
+    }
+
+    .btn-danger {
+      background: var(--danger-soft);
+      border-color: #fecaca;
+      color: var(--danger);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: #fee2e2;
+      border-color: #fca5a5;
+      color: #b91c1c;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--ink-muted);
+      padding: 6px 9px;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-muted);
+      color: var(--ink);
+    }
+
+    .btn-sm {
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+
+    .btn-lg {
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      width: 100%;
+    }
+
+    /* Main Layout */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      min-height: 0;
+      overflow: hidden;
+      z-index: 20;
+    }
+
+    /* Step Tabs */
+    .step-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 10px 14px;
+      background: var(--surface-subtle);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .step-tab {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 8px 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .step-tab:hover {
+      background: var(--surface-muted);
+      color: var(--ink-secondary);
+    }
+
+    .step-tab.active {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .step-tab-label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .step-num {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--surface-muted);
+      color: var(--ink-muted);
+    }
+
+    .step-tab.active .step-num {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .step-tab.done .step-num {
+      background: var(--target-soft);
+      color: var(--target);
+    }
+
+    .step-tab-sub {
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    /* Sidebar Scroll Body */
+    .sidebar-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      min-height: 0;
+    }
+
+    .tab-pane {
+      display: none;
+    }
+
+    .tab-pane.active {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Section Block */
+    .section-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      margin: 0 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Dropzone */
+    .dropzone {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 8px;
+      padding: 22px 16px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+      background: var(--surface-subtle);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .dropzone-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      color: var(--primary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .dropzone strong {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .dropzone span {
+      font-size: 12px;
+      color: var(--ink-muted);
+      line-height: 1.45;
+    }
+
+    .quick-sample-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    /* File Badge */
+    .file-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--primary-soft);
+      border: 1px solid var(--primary-border);
+      border-radius: var(--radius-sm);
+    }
+
+    .file-banner-info {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .file-banner-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .file-banner-meta {
+      font-size: 11.5px;
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    /* Form Controls */
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot-a { background: var(--origin); }
+    .dot-b { background: var(--target); }
+
+    select, input[type="text"], textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    select:focus, input[type="text"]:focus, textarea:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+    }
+
+    textarea.paste-box {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      min-height: 104px;
+      resize: vertical;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .checkbox-row input {
+      accent-color: var(--primary);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    /* Segmented Toggle */
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-muted);
+      padding: 3px;
+      border-radius: var(--radius-sm);
+      gap: 3px;
+    }
+
+    .segmented button {
+      padding: 7px 8px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .segmented button.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+    }
+
+    /* Stats Mini Row */
+    .stats-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .stat-box {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .stat-box-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .stat-box-val {
+      margin-top: 3px;
+      font-size: 18px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+
+    /* Mode Selector Cards */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .mode-card {
+      text-align: left;
+      padding: 11px 12px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mode-card:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-subtle);
+    }
+
+    .mode-card.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .mode-card-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .mode-card-desc {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      line-height: 1.35;
+    }
+
+    /* Info Note */
+    .info-note {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      line-height: 1.5;
+    }
+
+    .info-note.warn {
+      background: var(--warn-soft);
+      border-color: #fde68a;
+      color: #92400e;
+    }
+
+    .info-note.error {
+      background: var(--danger-soft);
+      border-color: #fecaca;
+      color: #991b1b;
+    }
+
+    /* Divider */
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 2px 0;
+    }
+
+    /* Preview Table */
+    .preview-wrap {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+    }
+
+    .preview-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+    }
+
+    .preview-table th {
+      text-align: left;
+      padding: 7px 9px;
+      background: var(--surface-muted);
+      color: var(--ink-muted);
+      font-weight: 700;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .preview-table td {
+      padding: 6px 9px;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      max-width: 165px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .preview-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Progress Bar */
+    .progress-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .progress-wrap.active {
+      display: flex;
+    }
+
+    .progress-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--primary);
+      transition: width 0.2s ease;
+    }
+
+    /* Results */
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+    }
+
+    .summary-metric {
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .summary-metric-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .summary-metric-val {
+      margin-top: 2px;
+      font-size: 15px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+
+    .results-toolbar {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+
+    .result-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .result-item {
+      padding: 11px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .result-item:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-subtle);
+    }
+
+    .result-item.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+
+    .result-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .result-route-names {
+      min-width: 0;
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+
+    .result-from {
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .result-to {
+      font-weight: 600;
+      color: var(--target);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 2px;
+    }
+
+    .result-badge-dist {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .result-km {
+      font-size: 15px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--primary);
+      line-height: 1.1;
+    }
+
+    .result-min {
+      font-size: 11px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+
+    .result-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--ink-muted);
+      padding-top: 5px;
+      border-top: 1px dashed var(--border);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: var(--surface-muted);
+      color: var(--ink-secondary);
+    }
+
+    .pill-ok { background: var(--target-soft); color: var(--target); }
+    .pill-warn { background: var(--warn-soft); color: #92400e; }
+
+    .result-link {
+      color: var(--origin);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .result-link:hover {
+      text-decoration: underline;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 32px 18px;
+      color: var(--ink-muted);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+      background: var(--surface-subtle);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .empty-state strong {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+
+    .empty-state p {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    /* Sidebar Footer Export Bar */
+    .sidebar-footer {
+      flex-shrink: 0;
+      padding: 12px 16px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Map Pane */
+    .map-pane {
+      position: relative;
+      background: #e8eef3;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* Map Floating Controls */
+    .map-top-bar {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 500;
+    }
+
+    .map-chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .map-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-radius: 999px;
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      color: var(--ink-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.15s ease;
+    }
+
+    .map-chip:hover {
+      background: #ffffff;
+      color: var(--ink);
+    }
+
+    .map-chip.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+
+    .map-legend {
+      position: absolute;
+      bottom: 24px;
+      right: 14px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      box-shadow: var(--shadow-md);
+      z-index: 500;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .legend-line {
+      width: 16px;
+      height: 3.5px;
+      border-radius: 99px;
+      background: var(--primary);
+    }
+
+    .legend-pin {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.25);
+    }
+
+    /* Floating Selected Route Detail Card on Map */
+    .map-detail-card {
+      position: absolute;
+      bottom: 24px;
+      left: 14px;
+      width: min(360px, calc(100% - 28px));
+      background: rgba(255, 255, 255, 0.97);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      border-radius: var(--radius-md);
+      padding: 13px 15px;
+      box-shadow: var(--shadow-lg);
+      z-index: 500;
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .map-detail-card.show {
+      display: flex;
+    }
+
+    .detail-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .detail-kpis {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 8px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .detail-kpi-label {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+    }
+
+    .detail-kpi-val {
+      font-size: 14px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+
+    /* Custom Map Marker Icons */
+    .custom-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      color: #ffffff;
+      font-family: var(--font-sans);
+      font-weight: 800;
+      font-size: 10px;
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+    }
+
+    .pin-a {
+      background: var(--origin);
+    }
+
+    .pin-b {
+      background: var(--target);
+    }
+
+    .pin-b-idle {
+      background: #64748b;
+      opacity: 0.78;
+    }
+
+    .pin-highlight {
+      transform: scale(1.22);
+      z-index: 900 !important;
+    }
+
+    /* Offline / Leaflet Fallback */
+    .map-fallback {
+      width: 100%;
+      height: 100%;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 32px;
+      color: var(--ink-secondary);
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 70px;
+      left: calc(var(--sidebar-w) / 2);
+      transform: translateX(-50%) translateY(8px);
+      background: #0f172a;
+      color: #ffffff;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 9999;
+      max-width: calc(var(--sidebar-w) - 32px);
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Offset Leaflet zoom controls below floating chip bar */
+    .leaflet-top.leaflet-right {
+      top: 52px;
+      right: 4px;
+    }
+
+    .leaflet-control-zoom {
+      border: 1px solid rgba(15, 23, 42, 0.12) !important;
+      border-radius: 10px !important;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm) !important;
+    }
+
+    .leaflet-control-zoom a {
+      background: rgba(255, 255, 255, 0.94) !important;
+      color: var(--ink) !important;
+      border-bottom-color: var(--border) !important;
+      width: 32px !important;
+      height: 32px !important;
+      line-height: 30px !important;
+      font-size: 16px !important;
+    }
+
+    .leaflet-control-zoom a:hover {
+      background: #ffffff !important;
+    }
+
+    /* Responsive */
+    @media (max-width: 900px) {
+      .toast {
+        left: 50%;
+        top: auto;
+        bottom: 18px;
+        max-width: calc(100vw - 32px);
+        transform: translateX(-50%) translateY(8px);
+        white-space: normal;
+      }
+
+      .toast.show {
+        transform: translateX(-50%) translateY(0);
+      }
+
+      .app-shell {
+        height: auto;
+        min-height: 100vh;
+        overflow: visible;
+      }
+
+      .workspace {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 440px;
+        overflow: visible;
+      }
+
+      .sidebar {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        max-height: none;
+        overflow: visible;
+      }
+
+      .sidebar-body {
+        overflow: visible;
+      }
+
+      .map-pane {
+        height: 440px;
+      }
+
+      .brand-text p {
+        display: none;
+      }
+
+      .hide-mobile {
+        display: none;
+      }
+
+      .map-legend {
+        bottom: 12px;
+        right: 12px;
+      }
+
+      .map-detail-card {
+        bottom: 12px;
+        left: 12px;
+      }
+    }
+
+    /* Leaflet Popup Polish */
+    .leaflet-popup-content-wrapper {
+      border-radius: 10px;
+      font-family: var(--font-sans);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+    }
+
+    .leaflet-popup-content {
+      margin: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="19" r="3" />
+            <circle cx="18" cy="5" r="3" />
+            <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>RuteKu — Nearest Road Route Finder</h1>
+          <p>Cari titik terdekat Kolom A ke Kolom B berdasarkan jarak rute jalan raya</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btnDownloadTemplate" class="btn btn-sm" type="button" title="Download contoh format Excel">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="hide-mobile">Template Excel</span>
+        </button>
+        <button id="btnLoadSample" class="btn btn-sm btn-primary" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          Data Contoh
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <!-- Step Tabs -->
+        <nav class="step-tabs" aria-label="Tahapan">
+          <button class="step-tab active" data-tab="input" id="tabBtnInput" type="button">
+            <span class="step-tab-label"><span class="step-num">1</span> Input</span>
+            <span class="step-tab-sub" id="tabSubInput">Upload file</span>
+          </button>
+          <button class="step-tab" data-tab="route" id="tabBtnRoute" type="button">
+            <span class="step-tab-label"><span class="step-num">2</span> Rute</span>
+            <span class="step-tab-sub" id="tabSubRoute">Mobil / Motor</span>
+          </button>
+          <button class="step-tab" data-tab="results" id="tabBtnResults" type="button">
+            <span class="step-tab-label"><span class="step-num">3</span> Hasil</span>
+            <span class="step-tab-sub" id="tabSubResults">Belum ada</span>
+          </button>
+        </nav>
+
+        <!-- Sidebar Content -->
+        <div class="sidebar-body">
+          <!-- TAB 1: INPUT DATA -->
+          <section class="tab-pane active" id="paneInput">
+            <div>
+              <div class="section-title">
+                <span>Sumber Data</span>
+              </div>
+              <div class="segmented" role="tablist">
+                <button type="button" id="srcFileBtn" class="active">Upload Excel / CSV</button>
+                <button type="button" id="srcPasteBtn">Tempel Langsung</button>
+              </div>
+            </div>
+
+            <!-- File Upload Mode -->
+            <div id="fileInputWrap">
+              <div class="dropzone" id="dropzone">
+                <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.tsv,.txt" />
+                <div class="dropzone-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+                </div>
+                <strong>Tarik &amp; lepas file .xlsx / .csv di sini</strong>
+                <span>Format default: <b>Kolom A</b> = titik asal, <b>Kolom B</b> = kandidat tujuan.<br/>Contoh isi sel: <span class="mono">-6.2088, 106.8456</span></span>
+              </div>
+            </div>
+
+            <!-- Paste Mode -->
+            <div id="pasteInputWrap" style="display:none; flex-direction:column; gap:8px;">
+              <textarea id="pasteArea" class="paste-box" placeholder="Kolom_A&#9;Kolom_B&#10;-6.1754, 106.8272&#9;-6.2088, 106.8456&#10;-6.2250, 106.8090&#9;-6.1865, 106.7980&#10;-6.2615, 106.8106&#9;-6.2442, 106.8712"></textarea>
+              <button type="button" id="btnParsePaste" class="btn btn-primary btn-sm">Baca Data Tempelan</button>
+              <div class="info-note">Copy langsung 2 kolom dari Excel lalu paste di sini (dipisah Tab). Jumlah baris Kolom A dan Kolom B boleh beda.</div>
+            </div>
+
+            <!-- Loaded File Info -->
+            <div id="fileBanner" class="file-banner" style="display:none;">
+              <div class="file-banner-info">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0f766e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+                <div style="min-width:0;">
+                  <div class="file-banner-name" id="fileNameLabel">data.xlsx</div>
+                  <div class="file-banner-meta" id="fileMetaLabel">0 baris terbaca</div>
+                </div>
+              </div>
+              <button type="button" id="btnClearData" class="btn btn-ghost btn-sm" title="Hapus data">Hapus</button>
+            </div>
+
+            <!-- Column Mapping -->
+            <div id="mappingSection" style="display:none; flex-direction:column; gap:11px;">
+              <div class="divider"></div>
+              <div class="section-title">
+                <span>Pemetaan Kolom</span>
+                <label class="checkbox-row" style="text-transform:none; letter-spacing:0;">
+                  <input type="checkbox" id="chkHasHeader" checked />
+                  Baris 1 = header
+                </label>
+              </div>
+
+              <div id="sheetSelectWrap" class="field" style="display:none;">
+                <label for="selSheet">Sheet Excel</label>
+                <select id="selSheet"></select>
+              </div>
+
+              <div class="segmented">
+                <button type="button" id="fmtPairBtn" class="active">1 Sel (Lat, Lng)</button>
+                <button type="button" id="fmtSplitBtn">Kolom Lat &amp; Lng Terpisah</button>
+              </div>
+
+              <!-- Combined format (Col A & Col B) -->
+              <div id="mapCombined" class="field-grid">
+                <div class="field">
+                  <label for="selColA"><span class="dot dot-a"></span>Titik Asal (A)</label>
+                  <select id="selColA"></select>
+                </div>
+                <div class="field">
+                  <label for="selColB"><span class="dot dot-b"></span>Kandidat Tujuan (B)</label>
+                  <select id="selColB"></select>
+                </div>
+                <div class="field">
+                  <label for="selLabelA">Nama Asal (Opsional)</label>
+                  <select id="selLabelA"></select>
+                </div>
+                <div class="field">
+                  <label for="selLabelB">Nama Tujuan (Opsional)</label>
+                  <select id="selLabelB"></select>
+                </div>
+              </div>
+
+              <!-- Split Lat/Lng format -->
+              <div id="mapSplit" class="field-grid" style="display:none;">
+                <div class="field">
+                  <label for="selLatA"><span class="dot dot-a"></span>Lat Asal (A)</label>
+                  <select id="selLatA"></select>
+                </div>
+                <div class="field">
+                  <label for="selLngA"><span class="dot dot-a"></span>Lng Asal (A)</label>
+                  <select id="selLngA"></select>
+                </div>
+                <div class="field">
+                  <label for="selLatB"><span class="dot dot-b"></span>Lat Tujuan (B)</label>
+                  <select id="selLatB"></select>
+                </div>
+                <div class="field">
+                  <label for="selLngB"><span class="dot dot-b"></span>Lng Tujuan (B)</label>
+                  <select id="selLngB"></select>
+                </div>
+                <div class="field">
+                  <label for="selSplitLabelA">Nama Asal (Opsional)</label>
+                  <select id="selSplitLabelA"></select>
+                </div>
+                <div class="field">
+                  <label for="selSplitLabelB">Nama Tujuan (Opsional)</label>
+                  <select id="selSplitLabelB"></select>
+                </div>
+              </div>
+
+              <div class="stats-row">
+                <div class="stat-box">
+                  <div class="stat-box-label"><span class="dot dot-a"></span> Titik Asal (A) Valid</div>
+                  <div class="stat-box-val" id="countA">0</div>
+                </div>
+                <div class="stat-box">
+                  <div class="stat-box-label"><span class="dot dot-b"></span> Kandidat (B) Valid</div>
+                  <div class="stat-box-val" id="countB">0</div>
+                </div>
+              </div>
+
+              <div id="parseWarning" class="info-note warn" style="display:none;"></div>
+
+              <div class="preview-wrap">
+                <table class="preview-table">
+                  <thead>
+                    <tr>
+                      <th>Tipe</th>
+                      <th>Label</th>
+                      <th>Lat, Lng</th>
+                    </tr>
+                  </thead>
+                  <tbody id="previewBody"></tbody>
+                </table>
+              </div>
+
+              <button type="button" id="btnNextToRoute" class="btn btn-primary btn-lg">
+                Lanjut Pilih Rute
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+
+            <!-- Empty Help -->
+            <div id="inputTips" class="info-note">
+              <strong>Tips format koordinat yang didukung:</strong><br/>
+              • <span class="mono">-6.2088, 106.8456</span> (koma atau spasi)<br/>
+              • <span class="mono">-6,2088; 106,8456</span> (desimal koma Excel ID)<br/>
+              • Link Google Maps (<span class="mono">maps.google.com/?q=...</span>)<br/>
+              • Otomatis koreksi jika tertukar <span class="mono">lng, lat</span> (contoh: <span class="mono">106.84, -6.20</span>)
+            </div>
+          </section>
+
+          <!-- TAB 2: ROUTING SETTINGS -->
+          <section class="tab-pane" id="paneRoute">
+            <div>
+              <div class="section-title"><span>Moda Kendaraan &amp; Rute</span></div>
+              <div class="mode-grid" id="modeGrid">
+                <button type="button" class="mode-card active" data-mode="car_osrm">
+                  <div class="mode-card-head">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0f766e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9L18 10l-2.5-4.3A2 2 0 0 0 13.8 4.7H7.2a2 2 0 0 0-1.7 1L3 10l-1.5.5A2 2 0 0 0 0 12.4V16c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+                    Mobil
+                  </div>
+                  <div class="mode-card-desc">OSRM • Jalan raya umum termasuk tol (cepat &amp; gratis)</div>
+                </button>
+
+                <button type="button" class="mode-card" data-mode="motorcycle_valhalla">
+                  <div class="mode-card-head">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>
+                    Motor
+                  </div>
+                  <div class="mode-card-desc">Valhalla • Bebas tol &amp; jalur khusus motor (gratis)</div>
+                </button>
+
+                <button type="button" class="mode-card" data-mode="car_notoll_valhalla">
+                  <div class="mode-card-head">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                    Mobil Non-Tol
+                  </div>
+                  <div class="mode-card-desc">Valhalla • Hindari jalan tol / berbayar</div>
+                </button>
+
+                <button type="button" class="mode-card" data-mode="foot_osrm">
+                  <div class="mode-card-head">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/></svg>
+                    Jalan Kaki
+                  </div>
+                  <div class="mode-card-desc">OSRM • Jarak rute pejalan kaki / gang</div>
+                </button>
+              </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <div class="field">
+                <label for="selMetric">Kriteria Terdekat</label>
+                <select id="selMetric">
+                  <option value="distance" selected>Jarak Rute Terpendek (km)</option>
+                  <option value="duration">Waktu Tempuh Tercepat (mnt)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="selTopK">Kandidat Diuji (Pre-filter)</label>
+                <select id="selTopK">
+                  <option value="3">Top 3 terdekat (Cepat)</option>
+                  <option value="5" selected>Top 5 terdekat (Seimbang)</option>
+                  <option value="8">Top 8 terdekat (Akurat)</option>
+                  <option value="12">Top 12 terdekat</option>
+                  <option value="999">Semua titik B (Lambat)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="modeNote" class="info-note">
+              <strong>Info Engine:</strong> OSRM menggunakan data OpenStreetMap untuk rute jalan raya mobil. Jika koneksi internet/API sedang sibuk, sistem otomatis mencoba ulang dan menandai statusnya.
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="stats-row">
+              <div class="stat-box">
+                <div class="stat-box-label"><span class="dot dot-a"></span> Titik A Siap</div>
+                <div class="stat-box-val" id="routeReadyA">0</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-box-label"><span class="dot dot-b"></span> Estimasi Request API</div>
+                <div class="stat-box-val" id="estRequests">0</div>
+              </div>
+            </div>
+
+            <div id="progressBox" class="progress-wrap">
+              <div class="progress-head">
+                <span id="progressLabel">Menghitung rute...</span>
+                <span id="progressPct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="progressFill"></div>
+              </div>
+              <div style="font-size:11.5px; color:var(--ink-muted);" id="progressSub">Memulai...</div>
+            </div>
+
+            <div style="display:flex; gap:8px;">
+              <button type="button" id="btnCalculate" class="btn btn-primary btn-lg" disabled>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+                Hitung Rute Terdekat
+              </button>
+              <button type="button" id="btnStop" class="btn btn-danger" style="display:none; flex-shrink:0;">
+                Hentikan
+              </button>
+            </div>
+
+            <div class="info-note">
+              <strong>Kenapa pakai Pre-filter Top K?</strong><br/>
+              Agar cepat &amp; tidak terkena batas server publik, untuk setiap titik A aplikasi memilih <em>K</em> titik B terdekat secara garis lurus (<em>Haversine</em>), lalu menghitung <strong>jarak rute jalan raya asli</strong> ke masing-masing kandidat tersebut dan mengambil pemenangnya.
+            </div>
+          </section>
+
+          <!-- TAB 3: RESULTS -->
+          <section class="tab-pane" id="paneResults">
+            <div id="resultsEmpty" class="empty-state">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-8a3.5 3.5 0 0 1 0-7H12"/></svg>
+              <strong>Belum ada hasil rute</strong>
+              <p>Upload data di Tab 1 (atau klik <b>Data Contoh</b> di atas), lalu jalankan <b>Hitung Rute Terdekat</b> di Tab 2.</p>
+            </div>
+
+            <div id="resultsContent" style="display:none; flex-direction:column; gap:12px;">
+              <div class="summary-strip">
+                <div class="summary-metric">
+                  <div class="summary-metric-label">Total Pasangan</div>
+                  <div class="summary-metric-val" id="sumCount">0</div>
+                </div>
+                <div class="summary-metric">
+                  <div class="summary-metric-label">Rata-rata Rute</div>
+                  <div class="summary-metric-val" id="sumAvg">0 km</div>
+                </div>
+                <div class="summary-metric">
+                  <div class="summary-metric-label">Total Jarak</div>
+                  <div class="summary-metric-val" id="sumTotal">0 km</div>
+                </div>
+              </div>
+
+              <div class="results-toolbar">
+                <input type="text" id="searchResult" placeholder="Cari titik A atau B..." />
+                <select id="sortResult" style="width:auto;">
+                  <option value="order">Urutan A</option>
+                  <option value="dist_asc">Terdekat</option>
+                  <option value="dist_desc">Terjauh</option>
+                  <option value="time_asc">Tercepat</option>
+                </select>
+              </div>
+
+              <div id="resultList" class="result-list"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Export Footer -->
+        <footer class="sidebar-footer">
+          <button type="button" id="btnExportXlsx" class="btn btn-primary" style="flex:1;" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export Excel (.xlsx)
+          </button>
+          <button type="button" id="btnExportCsv" class="btn" disabled title="Export sebagai CSV">
+            CSV
+          </button>
+        </footer>
+      </aside>
+
+      <!-- Map Pane -->
+      <section class="map-pane" aria-label="Peta rute interaktif">
+        <div id="map"></div>
+
+        <div id="mapFallback" class="map-fallback">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+          <strong>Peta tidak dapat dimuat</strong>
+          <span style="font-size:13px; max-width:340px;">Pastikan komputer terhubung internet agar library peta Leaflet &amp; tile OpenStreetMap dapat ditampilkan.</span>
+        </div>
+
+        <!-- Floating Top Map Controls -->
+        <div class="map-top-bar">
+          <div class="map-chip-group">
+            <button type="button" class="map-chip active" id="layerStreet">Peta Jalan</button>
+            <button type="button" class="map-chip" id="layerSatellite">Satelit</button>
+            <button type="button" class="map-chip" id="layerLight">Minimal</button>
+          </div>
+          <div class="map-chip-group">
+            <button type="button" class="map-chip active" id="btnToggleAllRoutes" title="Tampilkan semua garis rute sekaligus">Semua Rute</button>
+            <button type="button" class="map-chip" id="btnFitBounds" title="Zoom ke semua titik">Fit Peta</button>
+          </div>
+        </div>
+
+        <!-- Selected Route Floating Card -->
+        <div id="mapDetailCard" class="map-detail-card">
+          <div class="detail-head">
+            <div style="min-width:0;">
+              <div style="font-size:12.5px; font-weight:800; color:var(--ink);" id="detailTitleA">Titik A</div>
+              <div style="font-size:12px; font-weight:600; color:var(--target); margin-top:2px;" id="detailTitleB">→ Titik B Terdekat</div>
+            </div>
+            <button type="button" id="btnCloseDetail" class="btn btn-ghost btn-sm" style="padding:4px 7px;" aria-label="Tutup">✕</button>
+          </div>
+          <div class="detail-kpis">
+            <div>
+              <div class="detail-kpi-label">Jarak Rute</div>
+              <div class="detail-kpi-val" id="detailDist">-</div>
+            </div>
+            <div>
+              <div class="detail-kpi-label">Waktu</div>
+              <div class="detail-kpi-val" id="detailTime">-</div>
+            </div>
+            <div>
+              <div class="detail-kpi-label">Garis Lurus</div>
+              <div class="detail-kpi-val" id="detailStraight">-</div>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11.5px;">
+            <span id="detailEngine" class="pill">OSRM</span>
+            <a id="detailGmapsLink" class="btn btn-sm" href="#" target="_blank" rel="noopener noreferrer" style="color:var(--origin);">
+              Buka di Google Maps ↗
+            </a>
+          </div>
+        </div>
+
+        <!-- Legend -->
+        <div class="map-legend">
+          <div class="legend-item"><span class="legend-pin" style="background:var(--origin);"></span> Titik Asal (Kolom A)</div>
+          <div class="legend-item"><span class="legend-pin" style="background:var(--target);"></span> Tujuan Terdekat (Kolom B)</div>
+          <div class="legend-item"><span class="legend-pin" style="background:#64748b;"></span> Kandidat Lain (B)</div>
+          <div class="legend-item"><span class="legend-line"></span> Rute Jalan Terpilih</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Leaflet JS with fallback -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+    onerror="this.onerror=null;loadScriptFallback('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js', initMapSafe);"
+  ></script>
+
+  <!-- SheetJS for .xlsx/.xls reading & writing (with fallback) -->
+  <script
+    src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"
+    onerror="this.onerror=null;loadScriptFallback('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');"
+  ></script>
+
+  <script>
+    /* =====================================================================
+       Utility: Dynamic Script Fallback Loader
+    ===================================================================== */
+    function loadScriptFallback(src, cb) {
+      const s = document.createElement('script');
+      s.src = src;
+      if (cb) s.onload = cb;
+      document.head.appendChild(s);
+    }
+
+    /* =====================================================================
+       State
+    ===================================================================== */
+    const state = {
+      sourceType: 'file', // 'file' | 'paste'
+      fileName: '',
+      workbook: null,
+      rawRows: [],        // Array of arrays
+      hasHeader: true,
+      coordFormat: 'pair', // 'pair' | 'split'
+      pointsA: [],        // { id, index, label, raw, lat, lng, swapped }
+      pointsB: [],
+      invalidRows: [],
+      mode: 'car_osrm',   // 'car_osrm' | 'motorcycle_valhalla' | 'car_notoll_valhalla' | 'foot_osrm'
+      results: [],        // { a, b, distanceKm, durationMin, straightKm, geometry, engine, status, isFallback, gmapsUrl, testedCount }
+      selectedIdx: null,
+      showAllRoutes: true,
+      isRunning: false,
+      stopRequested: false,
+      routeCache: new Map(),
+      map: null,
+      baseLayers: {},
+      layerGroups: {
+        markersA: null,
+        markersB: null,
+        routesBg: null,
+        routeActive: null,
+      },
+    };
+
+    const MODE_META = {
+      car_osrm: {
+        label: 'Mobil (OSRM)',
+        gmaps: 'driving',
+        note: 'OSRM menggunakan jaringan jalan raya OpenStreetMap untuk rute <b>mobil</b> (termasuk jalan tol). Gratis &amp; cepat tanpa API key.',
+      },
+      motorcycle_valhalla: {
+        label: 'Motor (Valhalla)',
+        gmaps: 'two_wheeler',
+        note: 'Valhalla mode <b>motorcycle</b> menghindari jalan tol &amp; memilih akses jalan untuk motor. Jika server publik sibuk, otomatis fallback ke OSRM dan diberi tanda.',
+      },
+      car_notoll_valhalla: {
+        label: 'Mobil Non-Tol (Valhalla)',
+        gmaps: 'driving',
+        note: 'Valhalla mode <b>auto</b> dengan opsi menghindari jalan tol (<code>use_tolls: 0</code>). Cocok untuk kendaraan yang menghindari rute berbayar.',
+      },
+      foot_osrm: {
+        label: 'Jalan Kaki (OSRM)',
+        gmaps: 'walking',
+        note: 'OSRM mode <b>foot</b> menghitung jalur pejalan kaki / jalan lingkungan berdasarkan data OpenStreetMap.',
+      },
+    };
+
+    /* =====================================================================
+       DOM Helper
+    ===================================================================== */
+    const $ = (id) => document.getElementById(id);
+
+    let toastTimer = null;
+    function showToast(msg, duration = 3000) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), duration);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function colLetter(idx) {
+      let n = idx;
+      let s = '';
+      while (n >= 0) {
+        s = String.fromCharCode((n % 26) + 65) + s;
+        n = Math.floor(n / 26) - 1;
+      }
+      return s;
+    }
+
+    function formatCoord(lat, lng, digits = 5) {
+      return `${Number(lat).toFixed(digits)}, ${Number(lng).toFixed(digits)}`;
+    }
+
+    /* =====================================================================
+       Geo Helpers
+    ===================================================================== */
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371.0088;
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function decodePolyline6(str) {
+      let index = 0;
+      const len = str.length;
+      let lat = 0;
+      let lng = 0;
+      const coords = [];
+      while (index < len) {
+        let b, shift = 0, result = 0;
+        do {
+          b = str.charCodeAt(index++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20);
+        const dlat = (result & 1) ? ~(result >> 1) : (result >> 1);
+        lat += dlat;
+
+        shift = 0;
+        result = 0;
+        do {
+          b = str.charCodeAt(index++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20);
+        const dlng = (result & 1) ? ~(result >> 1) : (result >> 1);
+        lng += dlng;
+
+        coords.push([lat / 1e6, lng / 1e6]);
+      }
+      return coords;
+    }
+
+    function buildGmapsUrl(a, b, mode) {
+      const travelmode = MODE_META[mode]?.gmaps || 'driving';
+      return `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${travelmode}`;
+    }
+
+    /* =====================================================================
+       Coordinate Parser (supports multiple Excel/CSV/Maps formats)
+    ===================================================================== */
+    function parseSingleNumber(val) {
+      if (val === null || val === undefined) return NaN;
+      if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+      let s = String(val).trim();
+      if (!s) return NaN;
+      // Handle Indonesian decimal comma e.g. "-6,2088"
+      if (s.includes(',') && !s.includes('.')) {
+        s = s.replace(',', '.');
+      }
+      s = s.replace(/[^0-9.\-+]/g, '');
+      const n = parseFloat(s);
+      return Number.isFinite(n) ? n : NaN;
+    }
+
+    function parseCoordPair(raw) {
+      if (raw === null || raw === undefined) return null;
+      const text = String(raw).trim();
+      if (!text) return null;
+
+      let v1 = NaN;
+      let v2 = NaN;
+
+      // 1) Google Maps URL pattern @lat,lng or q=lat,lng
+      const gmAt = text.match(/@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+      const gmQ = text.match(/[?&](?:q|ll|query|destination)=(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i);
+      if (gmAt) {
+        v1 = parseFloat(gmAt[1]);
+        v2 = parseFloat(gmAt[2]);
+      } else if (gmQ) {
+        v1 = parseFloat(gmQ[1]);
+        v2 = parseFloat(gmQ[2]);
+      } else if (text.includes(';')) {
+        // Semicolon separated (supports comma decimal e.g. "-6,2088; 106,8456")
+        const parts = text.split(';').map((p) => p.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          v1 = parseSingleNumber(parts[0]);
+          v2 = parseSingleNumber(parts[1]);
+        }
+      } else {
+        // Extract numeric tokens (supports "-6.2088, 106.8456", "-6.2088 106.8456", "lat: -6.20, lng: 106.84")
+        const matches = text.match(/[-+]?\d+(?:\.\d+)?/g);
+        if (matches && matches.length >= 2) {
+          // Special check for decimal comma with space separator like "-6,2088 106,8456"
+          const decComma = text.match(/^([-+]?\d+,\d+)\s+([-+]?\d+,\d+)$/);
+          if (decComma) {
+            v1 = parseSingleNumber(decComma[1]);
+            v2 = parseSingleNumber(decComma[2]);
+          } else {
+            v1 = parseFloat(matches[0]);
+            v2 = parseFloat(matches[1]);
+          }
+        }
+      }
+
+      if (!Number.isFinite(v1) || !Number.isFinite(v2)) return null;
+
+      let lat = v1;
+      let lng = v2;
+      let swapped = false;
+
+      // Auto-swap if clearly lng,lat (e.g., 106.84, -6.20)
+      if (Math.abs(v1) > 90 && Math.abs(v1) <= 180 && Math.abs(v2) <= 90) {
+        lat = v2;
+        lng = v1;
+        swapped = true;
+      }
+
+      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+      return { lat, lng, swapped };
+    }
+
+    /* =====================================================================
+       Native CSV/TSV Parser (fallback if SheetJS CDN unavailable)
+    ===================================================================== */
+    function parseDelimitedText(text, forceDelimiter = null) {
+      const clean = text.replace(/^\uFEFF/, '');
+      const firstLine = clean.split(/\r?\n/)[0] || '';
+      let delim = forceDelimiter;
+      if (!delim) {
+        const tabs = (firstLine.match(/\t/g) || []).length;
+        const semis = (firstLine.match(/;/g) || []).length;
+        const commas = (firstLine.match(/,/g) || []).length;
+        if (tabs >= semis && tabs >= commas && tabs > 0) delim = '\t';
+        else if (semis > commas) delim = ';';
+        else delim = ',';
+      }
+
+      const rows = [];
+      let row = [];
+      let field = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < clean.length; i++) {
+        const ch = clean[i];
+        const next = clean[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') {
+            field += '"';
+            i++;
+          } else if (ch === '"') {
+            inQuotes = false;
+          } else {
+            field += ch;
+          }
+        } else {
+          if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === delim) {
+            row.push(field.trim());
+            field = '';
+          } else if (ch === '\r' && next === '\n') {
+            row.push(field.trim());
+            rows.push(row);
+            row = [];
+            field = '';
+            i++;
+          } else if (ch === '\n' || ch === '\r') {
+            row.push(field.trim());
+            rows.push(row);
+            row = [];
+            field = '';
+          } else {
+            field += ch;
+          }
+        }
+      }
+      if (field.length > 0 || row.length > 0) {
+        row.push(field.trim());
+        rows.push(row);
+      }
+      return rows.filter((r) => r.some((cell) => String(cell ?? '').trim() !== ''));
+    }
+
+    /* =====================================================================
+       File Handling
+    ===================================================================== */
+    async function handleFile(file) {
+      if (!file) return;
+      state.fileName = file.name;
+      const ext = file.name.split('.').pop().toLowerCase();
+
+      try {
+        if ((ext === 'xlsx' || ext === 'xls') && typeof XLSX !== 'undefined') {
+          const buf = await file.arrayBuffer();
+          state.workbook = XLSX.read(buf, { type: 'array' });
+          const sheetNames = state.workbook.SheetNames;
+          const sheetSel = $('selSheet');
+          sheetSel.innerHTML = sheetNames.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+          $('sheetSelectWrap').style.display = sheetNames.length > 1 ? 'flex' : 'none';
+          loadSheetData(sheetNames[0]);
+        } else if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
+          state.workbook = null;
+          $('sheetSelectWrap').style.display = 'none';
+          const text = await file.text();
+          if (typeof XLSX !== 'undefined' && ext === 'csv' && !text.includes('\t')) {
+            // Better to keep native parser when semicolon/decimal comma exists
+            const rows = parseDelimitedText(text);
+            onRawRowsLoaded(rows);
+          } else {
+            const rows = parseDelimitedText(text, ext === 'tsv' ? '\t' : null);
+            onRawRowsLoaded(rows);
+          }
+        } else if (ext === 'xlsx' || ext === 'xls') {
+          showToast('Library Excel (SheetJS) belum termuat. Cek internet atau upload file .csv.', 4500);
+          return;
+        } else {
+          showToast('Format tidak didukung. Gunakan .xlsx, .xls, atau .csv', 3500);
+          return;
+        }
+        showToast(`Berhasil membaca ${file.name}`);
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal membaca file. Pastikan file tidak rusak / terenkripsi.', 4000);
+      }
+    }
+
+    function loadSheetData(sheetName) {
+      if (!state.workbook || typeof XLSX === 'undefined') return;
+      const ws = state.workbook.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
+      onRawRowsLoaded(rows);
+    }
+
+    function onRawRowsLoaded(rows) {
+      state.rawRows = rows || [];
+      state.results = [];
+      state.selectedIdx = null;
+      state.routeCache.clear();
+
+      if (!state.rawRows.length) {
+        showToast('File kosong atau tidak ada data.');
+        return;
+      }
+
+      // Smart default: detect whether row 0 looks like coordinates or header
+      const row0 = state.rawRows[0] || [];
+      const firstLooksCoord = parseCoordPair(row0[0]) !== null || parseCoordPair(row0[1]) !== null;
+      state.hasHeader = !firstLooksCoord;
+      $('chkHasHeader').checked = state.hasHeader;
+
+      populateColumnDropdowns();
+      $('fileBanner').style.display = 'flex';
+      $('fileNameLabel').textContent = state.fileName || 'Data Input';
+      $('fileMetaLabel').textContent = `${state.rawRows.length} baris terbaca`;
+      $('mappingSection').style.display = 'flex';
+      $('inputTips').style.display = 'none';
+
+      extractPoints();
+      renderResultsUI();
+      updateTabStates();
+    }
+
+    function populateColumnDropdowns() {
+      const maxCols = state.rawRows.reduce((m, r) => Math.max(m, r.length), 2);
+      const headerRow = state.hasHeader ? (state.rawRows[0] || []) : [];
+
+      const makeOptions = (includeNone = false) => {
+        let html = includeNone ? '<option value="-1">— Tidak ada (pakai nomor) —</option>' : '';
+        for (let c = 0; c < maxCols; c++) {
+          const letter = colLetter(c);
+          const h = headerRow[c] !== undefined && String(headerRow[c]).trim() !== ''
+            ? ` — ${String(headerRow[c]).trim().slice(0, 26)}`
+            : '';
+          html += `<option value="${c}">Kolom ${letter}${escapeHtml(h)}</option>`;
+        }
+        return html;
+      };
+
+      const opts = makeOptions(false);
+      const optsOpt = makeOptions(true);
+
+      $('selColA').innerHTML = opts;
+      $('selColB').innerHTML = opts;
+      $('selLabelA').innerHTML = optsOpt;
+      $('selLabelB').innerHTML = optsOpt;
+
+      $('selLatA').innerHTML = opts;
+      $('selLngA').innerHTML = opts;
+      $('selLatB').innerHTML = opts;
+      $('selLngB').innerHTML = opts;
+      $('selSplitLabelA').innerHTML = optsOpt;
+      $('selSplitLabelB').innerHTML = optsOpt;
+
+      // Default Col A & Col B
+      $('selColA').value = '0';
+      $('selColB').value = maxCols > 1 ? '1' : '0';
+      $('selLabelA').value = '-1';
+      $('selLabelB').value = '-1';
+
+      // Auto-guess split columns if headers include lat/lon
+      const lowerHeaders = headerRow.map((h) => String(h || '').toLowerCase());
+      const findIdx = (patterns, fallback) => {
+        const i = lowerHeaders.findIndex((h) => patterns.some((p) => h.includes(p)));
+        return i >= 0 ? String(i) : String(Math.min(fallback, maxCols - 1));
+      };
+      $('selLatA').value = findIdx(['lat_a', 'lat a', 'origin_lat', 'lat'], 0);
+      $('selLngA').value = findIdx(['lng_a', 'lon_a', 'lng a', 'lon a', 'origin_lng', 'lng', 'lon'], 1);
+      $('selLatB').value = findIdx(['lat_b', 'lat b', 'dest_lat', 'target_lat'], maxCols > 3 ? 2 : 0);
+      $('selLngB').value = findIdx(['lng_b', 'lon_b', 'lng b', 'lon b', 'dest_lng', 'target_lng'], maxCols > 3 ? 3 : 1);
+
+      // Auto switch to split mode if row has >= 4 cols and header looks like separate lat/lng
+      const looksSplit =
+        maxCols >= 4 &&
+        lowerHeaders.some((h) => h.includes('lat')) &&
+        lowerHeaders.some((h) => h.includes('lon') || h.includes('lng'));
+      setCoordFormat(looksSplit ? 'split' : 'pair', false);
+    }
+
+    function setCoordFormat(fmt, doExtract = true) {
+      state.coordFormat = fmt;
+      $('fmtPairBtn').classList.toggle('active', fmt === 'pair');
+      $('fmtSplitBtn').classList.toggle('active', fmt === 'split');
+      $('mapCombined').style.display = fmt === 'pair' ? 'grid' : 'none';
+      $('mapSplit').style.display = fmt === 'split' ? 'grid' : 'none';
+      if (doExtract) extractPoints();
+    }
+
+    function extractPoints() {
+      const startRow = state.hasHeader ? 1 : 0;
+      const ptsA = [];
+      const ptsB = [];
+      const invalids = [];
+      let swappedCount = 0;
+
+      if (state.coordFormat === 'pair') {
+        const colA = parseInt($('selColA').value, 10);
+        const colB = parseInt($('selColB').value, 10);
+        const lblA = parseInt($('selLabelA').value, 10);
+        const lblB = parseInt($('selLabelB').value, 10);
+
+        for (let i = startRow; i < state.rawRows.length; i++) {
+          const row = state.rawRows[i] || [];
+          const rawA = row[colA];
+          if (rawA !== undefined && String(rawA).trim() !== '') {
+            const p = parseCoordPair(rawA);
+            if (p) {
+              if (p.swapped) swappedCount++;
+              const label = lblA >= 0 && String(row[lblA] ?? '').trim() !== ''
+                ? String(row[lblA]).trim()
+                : `A${ptsA.length + 1}`;
+              ptsA.push({ id: `A${ptsA.length + 1}`, index: ptsA.length, rowNum: i + 1, label, raw: String(rawA).trim(), lat: p.lat, lng: p.lng, swapped: p.swapped });
+            } else {
+              invalids.push(`Baris ${i + 1} (A): "${String(rawA).trim()}"`);
+            }
+          }
+
+          const rawB = row[colB];
+          if (rawB !== undefined && String(rawB).trim() !== '') {
+            const p = parseCoordPair(rawB);
+            if (p) {
+              if (p.swapped) swappedCount++;
+              const label = lblB >= 0 && String(row[lblB] ?? '').trim() !== ''
+                ? String(row[lblB]).trim()
+                : `B${ptsB.length + 1}`;
+              ptsB.push({ id: `B${ptsB.length + 1}`, index: ptsB.length, rowNum: i + 1, label, raw: String(rawB).trim(), lat: p.lat, lng: p.lng, swapped: p.swapped });
+            } else {
+              invalids.push(`Baris ${i + 1} (B): "${String(rawB).trim()}"`);
+            }
+          }
+        }
+      } else {
+        const latA = parseInt($('selLatA').value, 10);
+        const lngA = parseInt($('selLngA').value, 10);
+        const latB = parseInt($('selLatB').value, 10);
+        const lngB = parseInt($('selLngB').value, 10);
+        const lblA = parseInt($('selSplitLabelA').value, 10);
+        const lblB = parseInt($('selSplitLabelB').value, 10);
+
+        for (let i = startRow; i < state.rawRows.length; i++) {
+          const row = state.rawRows[i] || [];
+          const ra = row[latA], ga = row[lngA];
+          if (String(ra ?? '').trim() !== '' && String(ga ?? '').trim() !== '') {
+            const p = parseCoordPair(`${ra};${ga}`);
+            if (p) {
+              if (p.swapped) swappedCount++;
+              const label = lblA >= 0 && String(row[lblA] ?? '').trim() !== ''
+                ? String(row[lblA]).trim()
+                : `A${ptsA.length + 1}`;
+              ptsA.push({ id: `A${ptsA.length + 1}`, index: ptsA.length, rowNum: i + 1, label, raw: `${p.lat}, ${p.lng}`, lat: p.lat, lng: p.lng, swapped: p.swapped });
+            } else {
+              invalids.push(`Baris ${i + 1} (A): "${ra}, ${ga}"`);
+            }
+          }
+
+          const rb = row[latB], gb = row[lngB];
+          if (String(rb ?? '').trim() !== '' && String(gb ?? '').trim() !== '') {
+            const p = parseCoordPair(`${rb};${gb}`);
+            if (p) {
+              if (p.swapped) swappedCount++;
+              const label = lblB >= 0 && String(row[lblB] ?? '').trim() !== ''
+                ? String(row[lblB]).trim()
+                : `B${ptsB.length + 1}`;
+              ptsB.push({ id: `B${ptsB.length + 1}`, index: ptsB.length, rowNum: i + 1, label, raw: `${p.lat}, ${p.lng}`, lat: p.lat, lng: p.lng, swapped: p.swapped });
+            } else {
+              invalids.push(`Baris ${i + 1} (B): "${rb}, ${gb}"`);
+            }
+          }
+        }
+      }
+
+      state.pointsA = ptsA;
+      state.pointsB = ptsB;
+      state.invalidRows = invalids;
+
+      $('countA').textContent = ptsA.length;
+      $('countB').textContent = ptsB.length;
+      $('routeReadyA').textContent = ptsA.length;
+      updateEstimateRequests();
+
+      // Warning banner
+      const warnEl = $('parseWarning');
+      const msgs = [];
+      if (swappedCount > 0) {
+        msgs.push(`<b>${swappedCount} titik</b> otomatis ditukar dari format <em>lng, lat</em> menjadi <em>lat, lng</em>.`);
+      }
+      if (invalids.length > 0) {
+        const sample = invalids.slice(0, 3).map(escapeHtml).join(', ');
+        msgs.push(`<b>${invalids.length} sel dilewati</b> karena bukan koordinat valid (${sample}${invalids.length > 3 ? ', ...' : ''}).`);
+      }
+      if (msgs.length > 0) {
+        warnEl.innerHTML = msgs.join('<br/>');
+        warnEl.style.display = 'block';
+      } else {
+        warnEl.style.display = 'none';
+      }
+
+      // Preview table (first 3 A + first 3 B)
+      const tbody = $('previewBody');
+      const previewItems = [
+        ...ptsA.slice(0, 3).map((p) => ({ type: 'A', color: 'var(--origin)', ...p })),
+        ...ptsB.slice(0, 3).map((p) => ({ type: 'B', color: 'var(--target)', ...p })),
+      ];
+      if (previewItems.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--ink-muted);font-family:var(--font-sans);">Belum ada koordinat valid terdeteksi</td></tr>';
+      } else {
+        tbody.innerHTML = previewItems
+          .map(
+            (p) => `<tr>
+              <td><span style="font-family:var(--font-sans);font-weight:700;color:${p.color};">● ${p.type}</span></td>
+              <td style="font-family:var(--font-sans);">${escapeHtml(p.label)}</td>
+              <td>${formatCoord(p.lat, p.lng, 5)}</td>
+            </tr>`
+          )
+          .join('');
+      }
+
+      $('btnCalculate').disabled = !(ptsA.length > 0 && ptsB.length > 0);
+      renderMapPointsAndRoutes(true);
+      updateTabStates();
+    }
+
+    function updateEstimateRequests() {
+      const k = Math.min(parseInt($('selTopK').value, 10) || 5, state.pointsB.length);
+      $('estRequests').textContent = state.pointsA.length * k;
+    }
+
+    function updateTabStates() {
+      const hasData = state.pointsA.length > 0 && state.pointsB.length > 0;
+      const hasRes = state.results.length > 0;
+
+      $('tabSubInput').textContent = hasData
+        ? `${state.pointsA.length} A • ${state.pointsB.length} B`
+        : 'Upload file';
+      $('tabBtnInput').classList.toggle('done', hasData);
+
+      $('tabSubRoute').textContent = MODE_META[state.mode]?.label.split(' ')[0] || 'Mobil';
+      $('tabBtnRoute').classList.toggle('done', hasRes);
+
+      $('tabSubResults').textContent = hasRes ? `${state.results.length} rute` : 'Belum ada';
+
+      $('btnExportXlsx').disabled = !hasRes;
+      $('btnExportCsv').disabled = !hasRes;
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.step-tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+      });
+      document.querySelectorAll('.tab-pane').forEach((p) => p.classList.remove('active'));
+      if (tab === 'input') $('paneInput').classList.add('active');
+      if (tab === 'route') $('paneRoute').classList.add('active');
+      if (tab === 'results') $('paneResults').classList.add('active');
+      const body = document.querySelector('.sidebar-body');
+      if (body) body.scrollTop = 0;
+    }
+
+    /* =====================================================================
+       Sample Data (Jakarta Outlets -> Nearest Hubs/Depots)
+    ===================================================================== */
+    function loadSampleData() {
+      state.fileName = 'contoh_jakarta.xlsx';
+      state.workbook = null;
+      $('sheetSelectWrap').style.display = 'none';
+
+      const sampleRows = [
+        ['Titik_A', 'Titik_B', 'Nama_A', 'Nama_B'],
+        ['-6.17539, 106.82715', '-6.20876, 106.84560', 'Outlet Monas', 'Hub Manggarai'],
+        ['-6.22501, 106.80904', '-6.18649, 106.79803', 'Outlet SCBD', 'Hub Tanah Abang'],
+        ['-6.26149, 106.81060', '-6.24420, 106.87120', 'Outlet Kemang', 'Hub Cawang'],
+        ['-6.15740, 106.90860', '-6.17017, 106.88320', 'Outlet Kelapa Gading', 'Hub Pulomas'],
+        ['-6.19445, 106.82292', '-6.26550, 106.78340', 'Outlet Thamrin', 'Hub Pondok Indah'],
+        ['-6.12556, 106.78972', '', 'Outlet Pluit', ''],
+        ['-6.22750, 106.82990', '', 'Outlet Kuningan', ''],
+        ['-6.23827, 106.85620', '', 'Outlet Tebet', ''],
+      ];
+
+      onRawRowsLoaded(sampleRows);
+      // Map optional label columns automatically for the sample
+      $('selLabelA').value = '2';
+      $('selLabelB').value = '3';
+      extractPoints();
+      showToast('Data contoh Jakarta dimuat! Klik tombol Hitung Rute Terdekat.', 3500);
+      switchTab('route');
+    }
+
+    function downloadTemplateExcel() {
+      const rows = [
+        ['Kolom_A (Titik Asal)', 'Kolom_B (Kandidat Tujuan)', 'Nama_A (Opsional)', 'Nama_B (Opsional)'],
+        ['-6.17539, 106.82715', '-6.20876, 106.84560', 'Toko 1', 'Gudang Pusat'],
+        ['-6.22501, 106.80904', '-6.18649, 106.79803', 'Toko 2', 'Gudang Barat'],
+        ['-6.26149, 106.81060', '-6.24420, 106.87120', 'Toko 3', 'Gudang Timur'],
+        ['-6.15740, 106.90860', '', 'Toko 4', ''],
+      ];
+
+      if (typeof XLSX !== 'undefined') {
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        ws['!cols'] = [{ wch: 24 }, { wch: 26 }, { wch: 20 }, { wch: 20 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Template_Koordinat');
+        XLSX.writeFile(wb, 'template_rute_terdekat.xlsx');
+        showToast('Template Excel berhasil didownload.');
+      } else {
+        downloadCsvRows(rows, 'template_rute_terdekat.csv');
+        showToast('SheetJS tidak tersedia, didownload sebagai template CSV.');
+      }
+    }
+
+    /* =====================================================================
+       Routing Engines (OSRM + Valhalla) with Retry & Fallback
+    ===================================================================== */
+    function sleep(ms) {
+      return new Promise((res) => setTimeout(res, ms));
+    }
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+      const ctrl = new AbortController();
+      const id = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const resp = await fetch(url, { ...options, signal: ctrl.signal });
+        clearTimeout(id);
+        return resp;
+      } catch (err) {
+        clearTimeout(id);
+        throw err;
+      }
+    }
+
+    async function routeOSRM(a, b, profile = 'driving') {
+      const url = `https://router.project-osrm.org/route/v1/${profile}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`;
+      const resp = await fetchWithTimeout(url, {}, 14000);
+      if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (data.code !== 'Ok' || !data.routes?.length) throw new Error('OSRM no route');
+      const r = data.routes[0];
+      const latlngs = r.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+      return {
+        distanceKm: r.distance / 1000,
+        durationMin: r.duration / 60,
+        geometry: latlngs,
+        engine: profile === 'foot' ? 'OSRM Foot' : 'OSRM Driving',
+        isFallback: false,
+      };
+    }
+
+    async function routeValhalla(a, b, costing = 'motorcycle', avoidTolls = true) {
+      const body = {
+        locations: [
+          { lat: a.lat, lon: a.lng },
+          { lat: b.lat, lon: b.lng },
+        ],
+        costing,
+        units: 'kilometers',
+      };
+      if (costing === 'auto' && avoidTolls) {
+        body.costing_options = { auto: { use_tolls: 0 } };
+      } else if (costing === 'motorcycle') {
+        body.costing_options = { motorcycle: { use_highways: 0.2, use_tolls: 0 } };
+      }
+      const resp = await fetchWithTimeout(
+        'https://valhalla1.openstreetmap.de/route',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        16000
+      );
+      if (!resp.ok) throw new Error(`Valhalla HTTP ${resp.status}`);
+      const data = await resp.json();
+      const leg = data?.trip?.legs?.[0];
+      const summary = data?.trip?.summary;
+      if (!leg || !summary) throw new Error('Valhalla no route');
+      return {
+        distanceKm: summary.length,
+        durationMin: summary.time / 60,
+        geometry: decodePolyline6(leg.shape),
+        engine: costing === 'motorcycle' ? 'Valhalla Motor' : 'Valhalla Non-Tol',
+        isFallback: false,
+      };
+    }
+
+    async function getRoadRoute(a, b, mode) {
+      const key = `${mode}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+      if (state.routeCache.has(key)) return state.routeCache.get(key);
+
+      let result = null;
+      const straightKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
+
+      // Attempt primary engine (up to 2 tries)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (mode === 'car_osrm') {
+            result = await routeOSRM(a, b, 'driving');
+          } else if (mode === 'foot_osrm') {
+            result = await routeOSRM(a, b, 'foot');
+          } else if (mode === 'motorcycle_valhalla') {
+            result = await routeValhalla(a, b, 'motorcycle', true);
+          } else if (mode === 'car_notoll_valhalla') {
+            result = await routeValhalla(a, b, 'auto', true);
+          }
+          if (result) break;
+        } catch (err) {
+          if (attempt === 0) await sleep(650);
+        }
+      }
+
+      // Fallback to OSRM driving if Valhalla failed
+      if (!result && (mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla')) {
+        try {
+          const fb = await routeOSRM(a, b, 'driving');
+          result = {
+            ...fb,
+            engine: 'OSRM (Fallback Mobil)',
+            isFallback: true,
+          };
+        } catch (_) {}
+      }
+
+      // Last resort offline fallback: straight line
+      if (!result) {
+        result = {
+          distanceKm: straightKm,
+          durationMin: (straightKm / 30) * 60,
+          geometry: [[a.lat, a.lng], [b.lat, b.lng]],
+          engine: 'Garis Lurus (API Gagal)',
+          isFallback: true,
+        };
+      }
+
+      state.routeCache.set(key, result);
+      return result;
+    }
+
+    /* =====================================================================
+       Main Batch Calculation
+    ===================================================================== */
+    async function runCalculation() {
+      if (state.isRunning) return;
+      if (!state.pointsA.length || !state.pointsB.length) {
+        showToast('Pastikan ada titik valid di Kolom A dan Kolom B.');
+        return;
+      }
+
+      const topK = parseInt($('selTopK').value, 10) || 5;
+      const metric = $('selMetric').value; // 'distance' | 'duration'
+      const mode = state.mode;
+
+      state.isRunning = true;
+      state.stopRequested = false;
+      state.results = [];
+      state.selectedIdx = null;
+
+      $('btnCalculate').style.display = 'none';
+      $('btnStop').style.display = 'inline-flex';
+      $('progressBox').classList.add('active');
+      $('progressFill').style.width = '0%';
+      $('progressPct').textContent = '0%';
+      $('progressLabel').textContent = `Menghitung ${state.pointsA.length} titik A...`;
+
+      let fallbackCount = 0;
+
+      for (let i = 0; i < state.pointsA.length; i++) {
+        if (state.stopRequested) {
+          showToast(`Proses dihentikan pada ${i}/${state.pointsA.length} titik.`);
+          break;
+        }
+
+        const a = state.pointsA[i];
+        // Pre-filter by Haversine distance
+        const candidates = state.pointsB
+          .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
+          .sort((x, y) => x.straightKm - y.straightKm)
+          .slice(0, Math.min(topK, state.pointsB.length));
+
+        $('progressSub').textContent = `Titik ${a.label} → menguji ${candidates.length} kandidat B terdekat...`;
+
+        let best = null;
+        for (let c = 0; c < candidates.length; c++) {
+          if (state.stopRequested) break;
+          const cand = candidates[c];
+          const r = await getRoadRoute(a, cand.b, mode);
+
+          const score = metric === 'duration' ? r.durationMin : r.distanceKm;
+          const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
+
+          if (score < bestScore) {
+            best = {
+              a,
+              b: cand.b,
+              distanceKm: r.distanceKm,
+              durationMin: r.durationMin,
+              straightKm: cand.straightKm,
+              geometry: r.geometry,
+              engine: r.engine,
+              isFallback: r.isFallback,
+              modeLabel: MODE_META[mode].label,
+              testedCount: candidates.length,
+              gmapsUrl: buildGmapsUrl(a, cand.b, mode),
+            };
+          }
+          // Polite small pause for public demo servers
+          await sleep(mode.includes('valhalla') ? 220 : 120);
+        }
+
+        if (best) {
+          if (best.isFallback) fallbackCount++;
+          state.results.push(best);
+        }
+
+        const pct = Math.round(((i + 1) / state.pointsA.length) * 100);
+        $('progressFill').style.width = `${pct}%`;
+        $('progressPct').textContent = `${pct}%`;
+        $('progressLabel').textContent = `Selesai ${i + 1} / ${state.pointsA.length} titik A`;
+
+        renderResultsUI();
+        renderMapPointsAndRoutes(false);
+      }
+
+      state.isRunning = false;
+      $('btnCalculate').style.display = 'inline-flex';
+      $('btnStop').style.display = 'none';
+      $('progressSub').textContent = state.stopRequested ? 'Dihentikan oleh pengguna.' : 'Selesai menghitung semua rute!';
+
+      updateTabStates();
+      if (state.results.length > 0) {
+        selectResult(0, true);
+        switchTab('results');
+        if (fallbackCount > 0) {
+          showToast(`Selesai! (${fallbackCount} rute memakai fallback engine.)`, 4000);
+        } else {
+          showToast(`Selesai! ${state.results.length} rute terdekat ditemukan.`);
+        }
+      }
+    }
+
+    /* =====================================================================
+       Results List UI
+    ===================================================================== */
+    function getFilteredSortedResults() {
+      const q = $('searchResult').value.trim().toLowerCase();
+      const sortBy = $('sortResult').value;
+
+      let arr = state.results.map((r, origIdx) => ({ r, origIdx }));
+      if (q) {
+        arr = arr.filter(({ r }) =>
+          r.a.label.toLowerCase().includes(q) ||
+          r.b.label.toLowerCase().includes(q) ||
+          r.a.raw.toLowerCase().includes(q) ||
+          r.b.raw.toLowerCase().includes(q)
+        );
+      }
+
+      if (sortBy === 'dist_asc') arr.sort((x, y) => x.r.distanceKm - y.r.distanceKm);
+      else if (sortBy === 'dist_desc') arr.sort((x, y) => y.r.distanceKm - x.r.distanceKm);
+      else if (sortBy === 'time_asc') arr.sort((x, y) => x.r.durationMin - y.r.durationMin);
+
+      return arr;
+    }
+
+    function renderResultsUI() {
+      const hasRes = state.results.length > 0;
+      $('resultsEmpty').style.display = hasRes ? 'none' : 'flex';
+      $('resultsContent').style.display = hasRes ? 'flex' : 'none';
+      if (!hasRes) return;
+
+      const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
+      const avgKm = totalKm / state.results.length;
+      $('sumCount').textContent = state.results.length;
+      $('sumAvg').textContent = `${avgKm.toFixed(2)} km`;
+      $('sumTotal').textContent = `${totalKm.toFixed(1)} km`;
+
+      const list = getFilteredSortedResults();
+      const container = $('resultList');
+
+      if (!list.length) {
+        container.innerHTML = '<div class="info-note" style="text-align:center;">Tidak ada hasil yang cocok dengan pencarian.</div>';
+        return;
+      }
+
+      container.innerHTML = list
+        .map(({ r, origIdx }) => {
+          const isSel = origIdx === state.selectedIdx;
+          const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
+          const mins = Math.max(1, Math.round(r.durationMin));
+          return `
+            <div class="result-item ${isSel ? 'selected' : ''}" data-idx="${origIdx}">
+              <div class="result-top">
+                <div class="result-route-names">
+                  <div class="result-from"><span class="dot dot-a"></span> ${escapeHtml(r.a.label)}</div>
+                  <div class="result-to"><span class="dot dot-b"></span> → ${escapeHtml(r.b.label)}</div>
+                </div>
+                <div class="result-badge-dist">
+                  <div class="result-km">${r.distanceKm.toFixed(2)} km</div>
+                  <div class="result-min">≈ ${mins} mnt • lurus ${r.straightKm.toFixed(2)} km</div>
+                </div>
+              </div>
+              <div class="result-meta">
+                <span class="${pillCls}">${escapeHtml(r.engine)}</span>
+                <a class="result-link" href="${escapeHtml(r.gmapsUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">Google Maps ↗</a>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      container.querySelectorAll('.result-item').forEach((el) => {
+        el.addEventListener('click', () => {
+          const idx = parseInt(el.dataset.idx, 10);
+          selectResult(idx, true);
+        });
+      });
+    }
+
+    function selectResult(idx, fitMap = false) {
+      state.selectedIdx = idx;
+      const r = state.results[idx];
+      renderResultsUI();
+      renderMapPointsAndRoutes(false);
+
+      if (!r) {
+        $('mapDetailCard').classList.remove('show');
+        return;
+      }
+
+      $('detailTitleA').textContent = `${r.a.label} (${formatCoord(r.a.lat, r.a.lng, 4)})`;
+      $('detailTitleB').textContent = `→ ${r.b.label} (${formatCoord(r.b.lat, r.b.lng, 4)})`;
+      $('detailDist').textContent = `${r.distanceKm.toFixed(2)} km`;
+      $('detailTime').textContent = `${Math.max(1, Math.round(r.durationMin))} mnt`;
+      $('detailStraight').textContent = `${r.straightKm.toFixed(2)} km`;
+      $('detailEngine').textContent = r.engine;
+      $('detailEngine').className = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
+      $('detailGmapsLink').href = r.gmapsUrl;
+      $('mapDetailCard').classList.add('show');
+
+      if (fitMap && state.map && r.geometry?.length) {
+        const bounds = L.latLngBounds(r.geometry);
+        state.map.fitBounds(bounds, { padding: [70, 70], maxZoom: 15 });
+      }
+    }
+
+    /* =====================================================================
+       Export Excel (.xlsx) & CSV
+    ===================================================================== */
+    function buildExportAoA() {
+      const header = [
+        'No',
+        'Label A',
+        'Input Kolom A',
+        'Lat A',
+        'Lng A',
+        'Label B Terdekat',
+        'Input Kolom B',
+        'Lat B',
+        'Lng B',
+        'Jarak Rute (km)',
+        'Jarak Garis Lurus (km)',
+        'Estimasi Waktu (menit)',
+        'Moda',
+        'Engine Routing',
+        'Status',
+        'Link Google Maps Rute',
+      ];
+      const body = state.results.map((r, i) => [
+        i + 1,
+        r.a.label,
+        r.a.raw,
+        Number(r.a.lat.toFixed(6)),
+        Number(r.a.lng.toFixed(6)),
+        r.b.label,
+        r.b.raw,
+        Number(r.b.lat.toFixed(6)),
+        Number(r.b.lng.toFixed(6)),
+        Number(r.distanceKm.toFixed(3)),
+        Number(r.straightKm.toFixed(3)),
+        Number(r.durationMin.toFixed(1)),
+        r.modeLabel,
+        r.engine,
+        r.isFallback ? 'Fallback' : 'OK',
+        r.gmapsUrl,
+      ]);
+      return [header, ...body];
+    }
+
+    function downloadCsvRows(aoa, filename) {
+      const csv = aoa
+        .map((row) =>
+          row
+            .map((cell) => {
+              const s = String(cell ?? '');
+              if (/[",\n\r;]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+              return s;
+            })
+            .join(',')
+        )
+        .join('\r\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function exportExcel() {
+      if (!state.results.length) return;
+      const aoa = buildExportAoA();
+      const ts = new Date().toISOString().slice(0, 10);
+
+      if (typeof XLSX !== 'undefined') {
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = [
+          { wch: 5 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
+        ];
+
+        const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
+        const avgKm = totalKm / state.results.length;
+        const maxR = state.results.reduce((m, r) => (r.distanceKm > m.distanceKm ? r : m), state.results[0]);
+        const minR = state.results.reduce((m, r) => (r.distanceKm < m.distanceKm ? r : m), state.results[0]);
+
+        const summaryAoA = [
+          ['RINGKASAN HASIL RUTE TERDEKAT'],
+          ['Tanggal Export', new Date().toLocaleString('id-ID')],
+          ['File Sumber', state.fileName || 'Input Manual'],
+          ['Moda Kendaraan', MODE_META[state.mode].label],
+          ['Kriteria Pemilihan', $('selMetric').value === 'duration' ? 'Waktu Tempuh Tercepat' : 'Jarak Rute Terpendek'],
+          ['Jumlah Titik A Diproses', state.results.length],
+          ['Jumlah Kandidat B', state.pointsB.length],
+          ['Total Jarak Rute (km)', Number(totalKm.toFixed(3))],
+          ['Rata-rata Jarak Rute (km)', Number(avgKm.toFixed(3))],
+          ['Terdekat', `${minR.a.label} → ${minR.b.label} (${minR.distanceKm.toFixed(2)} km)`],
+          ['Terjauh', `${maxR.a.label} → ${maxR.b.label} (${maxR.distanceKm.toFixed(2)} km)`],
+        ];
+        const wsSum = XLSX.utils.aoa_to_sheet(summaryAoA);
+        wsSum['!cols'] = [{ wch: 28 }, { wch: 42 }];
+
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Rute_Terdekat');
+        XLSX.utils.book_append_sheet(wb, wsSum, 'Ringkasan');
+        XLSX.writeFile(wb, `hasil_rute_terdekat_${ts}.xlsx`);
+        showToast('File Excel (.xlsx) berhasil didownload!');
+      } else {
+        downloadCsvRows(aoa, `hasil_rute_terdekat_${ts}.csv`);
+        showToast('SheetJS tidak tersedia, hasil didownload sebagai CSV.');
+      }
+    }
+
+    function exportCsv() {
+      if (!state.results.length) return;
+      const ts = new Date().toISOString().slice(0, 10);
+      downloadCsvRows(buildExportAoA(), `hasil_rute_terdekat_${ts}.csv`);
+      showToast('File CSV berhasil didownload!');
+    }
+
+    /* =====================================================================
+       Leaflet Map Initialization & Rendering
+    ===================================================================== */
+    function initMapSafe() {
+      if (state.map) return;
+      if (typeof L === 'undefined') {
+        $('map').style.display = 'none';
+        $('mapFallback').style.display = 'flex';
+        return;
+      }
+
+      $('map').style.display = 'block';
+      $('mapFallback').style.display = 'none';
+
+      const map = L.map('map', {
+        center: [-6.2088, 106.8456], // Jakarta default
+        zoom: 12,
+        zoomControl: false,
+      });
+      L.control.zoom({ position: 'topright' }).addTo(map);
+
+      state.baseLayers = {
+        street: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap',
+          maxZoom: 19,
+        }),
+        satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+          attribution: '&copy; Esri World Imagery',
+          maxZoom: 19,
+        }),
+        light: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+          attribution: '&copy; OpenStreetMap &copy; CARTO',
+          maxZoom: 19,
+        }),
+      };
+      state.baseLayers.street.addTo(map);
+
+      state.layerGroups.routesBg = L.layerGroup().addTo(map);
+      state.layerGroups.routeActive = L.layerGroup().addTo(map);
+      state.layerGroups.markersB = L.layerGroup().addTo(map);
+      state.layerGroups.markersA = L.layerGroup().addTo(map);
+      state.map = map;
+
+      setTimeout(() => map.invalidateSize(), 150);
+      renderMapPointsAndRoutes(true);
+    }
+
+    function setBaseLayer(name) {
+      if (!state.map) return;
+      Object.values(state.baseLayers).forEach((l) => state.map.removeLayer(l));
+      state.baseLayers[name].addTo(state.map);
+      $('layerStreet').classList.toggle('active', name === 'street');
+      $('layerSatellite').classList.toggle('active', name === 'satellite');
+      $('layerLight').classList.toggle('active', name === 'light');
+    }
+
+    function makePinIcon(text, cls, size = 24) {
+      return L.divIcon({
+        className: '',
+        html: `<div class="custom-pin ${cls}" style="width:${size}px;height:${size}px;">${escapeHtml(text)}</div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+        popupAnchor: [0, -size / 2],
+      });
+    }
+
+    function renderMapPointsAndRoutes(autoFit = false) {
+      if (!state.map) return;
+      const { markersA, markersB, routesBg, routeActive } = state.layerGroups;
+      markersA.clearLayers();
+      markersB.clearLayers();
+      routesBg.clearLayers();
+      routeActive.clearLayers();
+
+      const matchedBIds = new Set(state.results.map((r) => r.b.id));
+      const allCoords = [];
+
+      // Draw background routes
+      if (state.showAllRoutes) {
+        state.results.forEach((r, idx) => {
+          if (idx === state.selectedIdx) return;
+          if (!r.geometry?.length) return;
+          const line = L.polyline(r.geometry, {
+            color: r.isFallback ? '#d97706' : '#0f766e',
+            weight: 3.5,
+            opacity: 0.36,
+            dashArray: r.isFallback ? '6 6' : null,
+          });
+          line.on('click', () => selectResult(idx, true));
+          line.bindTooltip(`${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`, { sticky: true });
+          routesBg.addLayer(line);
+        });
+      }
+
+      // Draw active selected route with white halo casing
+      const sel = state.selectedIdx !== null ? state.results[state.selectedIdx] : null;
+      if (sel && sel.geometry?.length) {
+        L.polyline(sel.geometry, {
+          color: '#ffffff',
+          weight: 9,
+          opacity: 0.9,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(routeActive);
+
+        L.polyline(sel.geometry, {
+          color: sel.isFallback ? '#d97706' : '#0f766e',
+          weight: 5,
+          opacity: 1,
+          dashArray: sel.isFallback ? '8 7' : null,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).addTo(routeActive);
+      }
+
+      // Markers B
+      state.pointsB.forEach((b, idx) => {
+        const isMatched = matchedBIds.has(b.id);
+        const isActiveB = sel && sel.b.id === b.id;
+        const short = state.pointsB.length <= 99 ? `B${idx + 1}` : 'B';
+        const marker = L.marker([b.lat, b.lng], {
+          icon: makePinIcon(short, `${isMatched ? 'pin-b' : 'pin-b-idle'} ${isActiveB ? 'pin-highlight' : ''}`, isActiveB ? 30 : 24),
+        });
+        marker.bindPopup(`
+          <b style="color:var(--target);">Tujuan (B): ${escapeHtml(b.label)}</b><br/>
+          <span class="mono">${formatCoord(b.lat, b.lng, 6)}</span><br/>
+          Status: <b>${isMatched ? 'Terpilih sebagai titik terdekat' : 'Kandidat'}</b>
+        `);
+        markersB.addLayer(marker);
+        allCoords.push([b.lat, b.lng]);
+      });
+
+      // Markers A
+      state.pointsA.forEach((a, idx) => {
+        const isActiveA = sel && sel.a.id === a.id;
+        const short = state.pointsA.length <= 99 ? `A${idx + 1}` : 'A';
+        const marker = L.marker([a.lat, a.lng], {
+          icon: makePinIcon(short, `pin-a ${isActiveA ? 'pin-highlight' : ''}`, isActiveA ? 30 : 24),
+        });
+        const matched = state.results.find((r) => r.a.id === a.id);
+        const matchHtml = matched
+          ? `<br/>Terdekat: <b>${escapeHtml(matched.b.label)}</b> (${matched.distanceKm.toFixed(2)} km)`
+          : '';
+        marker.bindPopup(`
+          <b style="color:var(--origin);">Asal (A): ${escapeHtml(a.label)}</b><br/>
+          <span class="mono">${formatCoord(a.lat, a.lng, 6)}</span>${matchHtml}
+        `);
+        if (matched) {
+          const resIdx = state.results.indexOf(matched);
+          marker.on('click', () => selectResult(resIdx, false));
+        }
+        markersA.addLayer(marker);
+        allCoords.push([a.lat, a.lng]);
+      });
+
+      if (autoFit && allCoords.length > 0) {
+        const bounds = L.latLngBounds(allCoords);
+        state.map.fitBounds(bounds, { padding: [55, 55], maxZoom: 14 });
+      }
+    }
+
+    function fitAllPoints() {
+      if (!state.map) return;
+      const coords = [
+        ...state.pointsA.map((p) => [p.lat, p.lng]),
+        ...state.pointsB.map((p) => [p.lat, p.lng]),
+      ];
+      if (!coords.length) {
+        state.map.setView([-6.2088, 106.8456], 12);
+        return;
+      }
+      state.map.fitBounds(L.latLngBounds(coords), { padding: [55, 55], maxZoom: 14 });
+    }
+
+    function clearAllData() {
+      state.fileName = '';
+      state.workbook = null;
+      state.rawRows = [];
+      state.pointsA = [];
+      state.pointsB = [];
+      state.invalidRows = [];
+      state.results = [];
+      state.selectedIdx = null;
+      state.routeCache.clear();
+
+      $('fileInput').value = '';
+      $('fileBanner').style.display = 'none';
+      $('mappingSection').style.display = 'none';
+      $('inputTips').style.display = 'block';
+      $('mapDetailCard').classList.remove('show');
+      $('progressBox').classList.remove('active');
+      $('btnCalculate').disabled = true;
+
+      renderResultsUI();
+      renderMapPointsAndRoutes(false);
+      updateTabStates();
+      switchTab('input');
+    }
+
+    /* =====================================================================
+       Event Listeners
+    ===================================================================== */
+    function bindEvents() {
+      // Tabs
+      document.querySelectorAll('.step-tab').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      // Header Actions
+      $('btnLoadSample').addEventListener('click', loadSampleData);
+      $('btnDownloadTemplate').addEventListener('click', downloadTemplateExcel);
+
+      // Source Type Toggle
+      $('srcFileBtn').addEventListener('click', () => {
+        $('srcFileBtn').classList.add('active');
+        $('srcPasteBtn').classList.remove('active');
+        $('fileInputWrap').style.display = 'block';
+        $('pasteInputWrap').style.display = 'none';
+      });
+      $('srcPasteBtn').addEventListener('click', () => {
+        $('srcPasteBtn').classList.add('active');
+        $('srcFileBtn').classList.remove('active');
+        $('fileInputWrap').style.display = 'none';
+        $('pasteInputWrap').style.display = 'flex';
+      });
+
+      // Drag & Drop File
+      const dz = $('dropzone');
+      ['dragenter', 'dragover'].forEach((evt) => {
+        dz.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dz.classList.add('dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach((evt) => {
+        dz.addEventListener(evt, (e) => {
+          e.preventDefault();
+          dz.classList.remove('dragover');
+        });
+      });
+      dz.addEventListener('drop', (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (f) handleFile(f);
+      });
+      $('fileInput').addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (f) handleFile(f);
+      });
+
+      // Paste parse
+      $('btnParsePaste').addEventListener('click', () => {
+        const text = $('pasteArea').value.trim();
+        if (!text) {
+          showToast('Tempelkan data koordinat terlebih dahulu.');
+          return;
+        }
+        state.fileName = 'data_tempelan.csv';
+        state.workbook = null;
+        $('sheetSelectWrap').style.display = 'none';
+        const rows = parseDelimitedText(text, text.includes('\t') ? '\t' : null);
+        onRawRowsLoaded(rows);
+        showToast('Data tempelan berhasil dibaca!');
+      });
+
+      // Sheet & Header & Mapping Changes
+      $('selSheet').addEventListener('change', (e) => loadSheetData(e.target.value));
+      $('chkHasHeader').addEventListener('change', (e) => {
+        state.hasHeader = e.target.checked;
+        populateColumnDropdowns();
+        extractPoints();
+      });
+      $('fmtPairBtn').addEventListener('click', () => setCoordFormat('pair', true));
+      $('fmtSplitBtn').addEventListener('click', () => setCoordFormat('split', true));
+
+      ['selColA', 'selColB', 'selLabelA', 'selLabelB', 'selLatA', 'selLngA', 'selLatB', 'selLngB', 'selSplitLabelA', 'selSplitLabelB']
+        .forEach((id) => $(id).addEventListener('change', extractPoints));
+
+      $('btnClearData').addEventListener('click', clearAllData);
+      $('btnNextToRoute').addEventListener('click', () => switchTab('route'));
+
+      // Mode Selection
+      document.querySelectorAll('.mode-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          document.querySelectorAll('.mode-card').forEach((c) => c.classList.remove('active'));
+          card.classList.add('active');
+          state.mode = card.dataset.mode;
+          $('modeNote').innerHTML = `<strong>Info Engine:</strong> ${MODE_META[state.mode].note}`;
+          updateTabStates();
+        });
+      });
+
+      $('selTopK').addEventListener('change', updateEstimateRequests);
+
+      // Run / Stop Calculation
+      $('btnCalculate').addEventListener('click', runCalculation);
+      $('btnStop').addEventListener('click', () => {
+        state.stopRequested = true;
+      });
+
+      // Results Filter & Sort
+      $('searchResult').addEventListener('input', renderResultsUI);
+      $('sortResult').addEventListener('change', renderResultsUI);
+
+      // Export
+      $('btnExportXlsx').addEventListener('click', exportExcel);
+      $('btnExportCsv').addEventListener('click', exportCsv);
+
+      // Map Controls
+      $('layerStreet').addEventListener('click', () => setBaseLayer('street'));
+      $('layerSatellite').addEventListener('click', () => setBaseLayer('satellite'));
+      $('layerLight').addEventListener('click', () => setBaseLayer('light'));
+      $('btnFitBounds').addEventListener('click', fitAllPoints);
+      $('btnToggleAllRoutes').addEventListener('click', () => {
+        state.showAllRoutes = !state.showAllRoutes;
+        $('btnToggleAllRoutes').classList.toggle('active', state.showAllRoutes);
+        renderMapPointsAndRoutes(false);
+      });
+      $('btnCloseDetail').addEventListener('click', () => {
+        $('mapDetailCard').classList.remove('show');
+      });
+    }
+
+    // Boot
+    window.addEventListener('DOMContentLoaded', () => {
+      bindEvents();
+      setTimeout(initMapSafe, 80);
+      updateTabStates();
+    });
+  </script>
+</body>
+</html>
