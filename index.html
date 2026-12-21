@@ -1382,27 +1382,28 @@
                 <select id="selSheet"></select>
               </div>
 
-              <div class="segmented">
-                <button type="button" id="fmtPairBtn" class="active">1 Sel (Lat, Lng)</button>
-                <button type="button" id="fmtSplitBtn">Kolom Lat &amp; Lng Terpisah</button>
+              <div class="segmented" style="grid-template-columns: repeat(3, 1fr);">
+                <button type="button" id="fmtPairBtn" class="active">A &amp; B</button>
+                <button type="button" id="fmtBFBtn" title="Kolom B = Awal, Kolom F = Far End, aturan Kolom A ≠ Kolom E">B &amp; F (A≠E)</button>
+                <button type="button" id="fmtSplitBtn">Lat/Lng Pisah</button>
               </div>
 
-              <!-- Combined format (Col A & Col B) -->
+              <!-- Combined format -->
               <div id="mapCombined" class="field-grid">
                 <div class="field">
-                  <label for="selColA"><span class="dot dot-a"></span>Titik Asal (A)</label>
+                  <label for="selColA"><span class="dot dot-a"></span>Titik Awal</label>
                   <select id="selColA"></select>
                 </div>
                 <div class="field">
-                  <label for="selColB"><span class="dot dot-b"></span>Kandidat Tujuan (B)</label>
+                  <label for="selColB"><span class="dot dot-b"></span>Kandidat Far End</label>
                   <select id="selColB"></select>
                 </div>
                 <div class="field">
-                  <label for="selLabelA">Nama Asal (Opsional)</label>
+                  <label for="selLabelA">Nama Awal (Opsional)</label>
                   <select id="selLabelA"></select>
                 </div>
                 <div class="field">
-                  <label for="selLabelB">Nama Tujuan (Opsional)</label>
+                  <label for="selLabelB">Nama Far End (Opsional)</label>
                   <select id="selLabelB"></select>
                 </div>
               </div>
@@ -1410,38 +1411,59 @@
               <!-- Split Lat/Lng format -->
               <div id="mapSplit" class="field-grid" style="display:none;">
                 <div class="field">
-                  <label for="selLatA"><span class="dot dot-a"></span>Lat Asal (A)</label>
+                  <label for="selLatA"><span class="dot dot-a"></span>Lat Awal</label>
                   <select id="selLatA"></select>
                 </div>
                 <div class="field">
-                  <label for="selLngA"><span class="dot dot-a"></span>Lng Asal (A)</label>
+                  <label for="selLngA"><span class="dot dot-a"></span>Lng Awal</label>
                   <select id="selLngA"></select>
                 </div>
                 <div class="field">
-                  <label for="selLatB"><span class="dot dot-b"></span>Lat Tujuan (B)</label>
+                  <label for="selLatB"><span class="dot dot-b"></span>Lat Far End</label>
                   <select id="selLatB"></select>
                 </div>
                 <div class="field">
-                  <label for="selLngB"><span class="dot dot-b"></span>Lng Tujuan (B)</label>
+                  <label for="selLngB"><span class="dot dot-b"></span>Lng Far End</label>
                   <select id="selLngB"></select>
                 </div>
                 <div class="field">
-                  <label for="selSplitLabelA">Nama Asal (Opsional)</label>
+                  <label for="selSplitLabelA">Nama Awal (Opsional)</label>
                   <select id="selSplitLabelA"></select>
                 </div>
                 <div class="field">
-                  <label for="selSplitLabelB">Nama Tujuan (Opsional)</label>
+                  <label for="selSplitLabelB">Nama Far End (Opsional)</label>
                   <select id="selSplitLabelB"></select>
+                </div>
+              </div>
+
+              <!-- Reference / Exclusion Rule Box (A ≠ E) -->
+              <div id="refRuleBox" style="padding:10px 11px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--surface-subtle); display:flex; flex-direction:column; gap:8px;">
+                <label class="checkbox-row" style="font-weight:700; color:var(--ink);">
+                  <input type="checkbox" id="chkExcludeSameRef" />
+                  Aturan: Ref Awal ≠ Ref Far End (mis. A ≠ E)
+                </label>
+                <div id="refSelects" class="field-grid" style="display:none;">
+                  <div class="field">
+                    <label for="selRefA">Ref Awal (mis. Kolom A)</label>
+                    <select id="selRefA"></select>
+                  </div>
+                  <div class="field">
+                    <label for="selRefB">Ref Far End (mis. Kolom E)</label>
+                    <select id="selRefB"></select>
+                  </div>
+                </div>
+                <div id="refRuleDesc" style="font-size:11px; color:var(--ink-muted); line-height:1.4; display:none;">
+                  Jika nilai <b>Ref Awal</b> sama dengan <b>Ref Far End</b>, pasangan tersebut <b>tidak boleh terkonek</b> dan otomatis dilewati.
                 </div>
               </div>
 
               <div class="stats-row">
                 <div class="stat-box">
-                  <div class="stat-box-label"><span class="dot dot-a"></span> Titik Asal (A) Valid</div>
+                  <div class="stat-box-label"><span class="dot dot-a"></span> Titik Awal Valid</div>
                   <div class="stat-box-val" id="countA">0</div>
                 </div>
                 <div class="stat-box">
-                  <div class="stat-box-label"><span class="dot dot-b"></span> Kandidat (B) Valid</div>
+                  <div class="stat-box-label"><span class="dot dot-b"></span> Kandidat Far End Valid</div>
                   <div class="stat-box-val" id="countB">0</div>
                 </div>
               </div>
@@ -1450,7 +1472,7 @@
 
               <div class="preview-wrap">
                 <table class="preview-table">
-                  <thead>
+                  <thead id="previewHead">
                     <tr>
                       <th>Tipe</th>
                       <th>Label</th>
@@ -1468,12 +1490,17 @@
             </div>
 
             <!-- Empty Help -->
-            <div id="inputTips" class="info-note">
-              <strong>Tips format koordinat yang didukung:</strong><br/>
-              • <span class="mono">-6.2088, 106.8456</span> (koma atau spasi)<br/>
-              • <span class="mono">-6,2088; 106,8456</span> (desimal koma Excel ID)<br/>
-              • Link Google Maps (<span class="mono">maps.google.com/?q=...</span>)<br/>
-              • Otomatis koreksi jika tertukar <span class="mono">lng, lat</span> (contoh: <span class="mono">106.84, -6.20</span>)
+            <div id="inputTips" class="info-note" style="display:flex; flex-direction:column; gap:8px;">
+              <div>
+                <strong>Tips format koordinat yang didukung:</strong><br/>
+                • <span class="mono">-6.2088, 106.8456</span> atau <span class="mono">-6,2088; 106,8456</span><br/>
+                • Format DMS Google Earth (<span class="mono">6°12'31.4"S 106°49'37.7"E</span>)<br/>
+                • Link Google Maps (<span class="mono">maps.google.com/?q=...</span>)<br/>
+                • Mode <b>B &amp; F (A ≠ E)</b> otomatis terdeteksi jika file punya ≥ 6 kolom!
+              </div>
+              <button type="button" id="btnLoadSampleBF" class="btn btn-sm" style="width:100%; border-color:var(--primary-border); background:var(--primary-soft); color:var(--primary);">
+                Coba Contoh Mode B &amp; F (Aturan A ≠ E)
+              </button>
             </div>
           </section>
 
@@ -1531,10 +1558,12 @@
                   <option value="5" selected>Top 5 terdekat (Seimbang)</option>
                   <option value="8">Top 8 terdekat (Akurat)</option>
                   <option value="12">Top 12 terdekat</option>
-                  <option value="999">Semua titik B (Lambat)</option>
+                  <option value="999">Semua titik Far End (Lambat)</option>
                 </select>
               </div>
             </div>
+
+            <div id="routeRuleBadge" class="info-note warn" style="display:none; font-size:11.5px; padding:8px 10px;"></div>
 
             <div style="display:flex; flex-direction:column; gap:8px;">
               <div style="display:flex; gap:8px;">
@@ -1735,12 +1764,13 @@
       workbook: null,
       rawRows: [],        // Array of arrays
       hasHeader: true,
-      coordFormat: 'pair', // 'pair' | 'split'
-      pointsA: [],        // { id, index, label, raw, lat, lng, swapped }
+      coordFormat: 'pair', // 'pair' | 'bf' | 'split'
+      excludeSameRef: false,
+      pointsA: [],        // { id, index, label, ref, refNorm, raw, lat, lng, swapped }
       pointsB: [],
       invalidRows: [],
       mode: 'car_osrm',   // 'car_osrm' | 'motorcycle_valhalla' | 'car_notoll_valhalla' | 'foot_osrm'
-      results: [],        // { a, b, distanceKm, durationMin, straightKm, geometry, engine, status, isFallback, gmapsUrl, testedCount }
+      results: [],        // { a, b, distanceKm, durationMin, straightKm, geometry, engine, status, isFallback, gmapsUrl, testedCount, excludedCount }
       selectedIdx: null,
       showAllRoutes: true,
       isRunning: false,
@@ -2086,7 +2116,10 @@
 
       // Smart default: detect whether row 0 looks like coordinates or header
       const row0 = state.rawRows[0] || [];
-      const firstLooksCoord = parseCoordPair(row0[0]) !== null || parseCoordPair(row0[1]) !== null;
+      const firstLooksCoord =
+        parseCoordPair(row0[0]) !== null ||
+        parseCoordPair(row0[1]) !== null ||
+        (row0.length >= 6 && parseCoordPair(row0[5]) !== null);
       state.hasHeader = !firstLooksCoord;
       $('chkHasHeader').checked = state.hasHeader;
 
@@ -2102,12 +2135,35 @@
       updateTabStates();
     }
 
+    function syncRefRuleUI() {
+      const enabled = $('chkExcludeSameRef').checked;
+      state.excludeSameRef = enabled;
+      $('refSelects').style.display = enabled ? 'grid' : 'none';
+      $('refRuleDesc').style.display = enabled ? 'block' : 'none';
+      const badge = $('routeRuleBadge');
+      if (badge) {
+        if (enabled) {
+          const refACol = parseInt($('selRefA').value, 10);
+          const refBCol = parseInt($('selRefB').value, 10);
+          if (refACol >= 0 && refBCol >= 0) {
+            badge.style.display = 'block';
+            badge.innerHTML = `<b>Aturan A ≠ E aktif:</b> Kolom <b>${colLetter(refACol)}</b> tidak boleh sama dengan Kolom <b>${colLetter(refBCol)}</b> (otomatis dilewati).`;
+          } else {
+            badge.style.display = 'block';
+            badge.innerHTML = `<b>Perhatian:</b> Aturan Ref aktif, pilih kolom Ref Awal &amp; Ref Far End di Tab 1.`;
+          }
+        } else {
+          badge.style.display = 'none';
+        }
+      }
+    }
+
     function populateColumnDropdowns() {
       const maxCols = state.rawRows.reduce((m, r) => Math.max(m, r.length), 2);
       const headerRow = state.hasHeader ? (state.rawRows[0] || []) : [];
 
-      const makeOptions = (includeNone = false) => {
-        let html = includeNone ? '<option value="-1">— Tidak ada (pakai nomor) —</option>' : '';
+      const makeOptions = (includeNone = false, noneText = '— Tidak ada (pakai nomor) —') => {
+        let html = includeNone ? `<option value="-1">${escapeHtml(noneText)}</option>` : '';
         for (let c = 0; c < maxCols; c++) {
           const letter = colLetter(c);
           const h = headerRow[c] !== undefined && String(headerRow[c]).trim() !== ''
@@ -2120,6 +2176,7 @@
 
       const opts = makeOptions(false);
       const optsOpt = makeOptions(true);
+      const optsRef = makeOptions(true, '— Pilih kolom Ref —');
 
       $('selColA').innerHTML = opts;
       $('selColB').innerHTML = opts;
@@ -2133,11 +2190,17 @@
       $('selSplitLabelA').innerHTML = optsOpt;
       $('selSplitLabelB').innerHTML = optsOpt;
 
+      $('selRefA').innerHTML = optsRef;
+      $('selRefB').innerHTML = optsRef;
+
       // Default Col A & Col B
       $('selColA').value = '0';
       $('selColB').value = maxCols > 1 ? '1' : '0';
       $('selLabelA').value = '-1';
       $('selLabelB').value = '-1';
+      $('selRefA').value = '-1';
+      $('selRefB').value = '-1';
+      $('chkExcludeSameRef').checked = false;
 
       // Auto-guess split columns if headers include lat/lon
       const lowerHeaders = headerRow.map((h) => String(h || '').toLowerCase());
@@ -2150,20 +2213,60 @@
       $('selLatB').value = findIdx(['lat_b', 'lat b', 'dest_lat', 'target_lat'], maxCols > 3 ? 2 : 0);
       $('selLngB').value = findIdx(['lng_b', 'lon_b', 'lng b', 'lon b', 'dest_lng', 'target_lng'], maxCols > 3 ? 3 : 1);
 
-      // Auto switch to split mode if row has >= 4 cols and header looks like separate lat/lng
+      // Auto-detect B & F + A ≠ E layout (maxCols >= 6, Col B & Col F contain coords, Col A & Col E are refs)
+      const dataStart = state.hasHeader ? 1 : 0;
+      const sampleRows = state.rawRows.slice(dataStart, dataStart + 6);
+      const hasCoordInCol = (colIdx) => sampleRows.some((r) => parseCoordPair(r[colIdx]) !== null);
+      const hasTextInCol = (colIdx) => sampleRows.some((r) => {
+        const v = String(r[colIdx] ?? '').trim();
+        return v !== '' && parseCoordPair(v) === null;
+      });
+      const looksBF =
+        maxCols >= 6 &&
+        hasCoordInCol(1) &&
+        hasCoordInCol(5) &&
+        (hasTextInCol(0) || hasTextInCol(4) || !hasCoordInCol(0));
+
       const looksSplit =
+        !looksBF &&
         maxCols >= 4 &&
         lowerHeaders.some((h) => h.includes('lat')) &&
         lowerHeaders.some((h) => h.includes('lon') || h.includes('lng'));
-      setCoordFormat(looksSplit ? 'split' : 'pair', false);
+
+      if (looksBF) {
+        setCoordFormat('bf', false);
+      } else if (looksSplit) {
+        setCoordFormat('split', false);
+      } else {
+        setCoordFormat('pair', false);
+      }
+      syncRefRuleUI();
     }
 
     function setCoordFormat(fmt, doExtract = true) {
+      const maxCols = state.rawRows.reduce((m, r) => Math.max(m, r.length), 2);
       state.coordFormat = fmt;
       $('fmtPairBtn').classList.toggle('active', fmt === 'pair');
+      $('fmtBFBtn').classList.toggle('active', fmt === 'bf');
       $('fmtSplitBtn').classList.toggle('active', fmt === 'split');
-      $('mapCombined').style.display = fmt === 'pair' ? 'grid' : 'none';
+      $('mapCombined').style.display = fmt === 'split' ? 'none' : 'grid';
       $('mapSplit').style.display = fmt === 'split' ? 'grid' : 'none';
+
+      if (fmt === 'bf') {
+        $('selColA').value = String(Math.min(1, maxCols - 1)); // Kolom B
+        $('selColB').value = String(Math.min(5, maxCols - 1)); // Kolom F
+        $('selRefA').value = '0';                              // Kolom A
+        $('selRefB').value = String(Math.min(4, maxCols - 1)); // Kolom E
+        $('selLabelA').value = '-1';
+        $('selLabelB').value = '-1';
+        $('chkExcludeSameRef').checked = true;
+      } else if (fmt === 'pair') {
+        $('selColA').value = '0';
+        $('selColB').value = String(maxCols > 1 ? 1 : 0);
+        $('chkExcludeSameRef').checked = false;
+      }
+
+      syncRefRuleUI();
       if (doExtract) extractPoints();
     }
 
@@ -2174,7 +2277,17 @@
       const invalids = [];
       let swappedCount = 0;
 
-      if (state.coordFormat === 'pair') {
+      const refACol = parseInt($('selRefA').value, 10);
+      const refBCol = parseInt($('selRefB').value, 10);
+      const useSplit = state.coordFormat === 'split';
+      syncRefRuleUI();
+
+      const getRef = (row, colIdx) => {
+        if (isNaN(colIdx) || colIdx < 0) return '';
+        return String(row[colIdx] ?? '').trim();
+      };
+
+      if (!useSplit) {
         const colA = parseInt($('selColA').value, 10);
         const colB = parseInt($('selColB').value, 10);
         const lblA = parseInt($('selLabelA').value, 10);
@@ -2187,12 +2300,24 @@
             const p = parseCoordPair(rawA);
             if (p) {
               if (p.swapped) swappedCount++;
+              const refA = getRef(row, refACol);
               const label = lblA >= 0 && String(row[lblA] ?? '').trim() !== ''
                 ? String(row[lblA]).trim()
-                : `A${ptsA.length + 1}`;
-              ptsA.push({ id: `A${ptsA.length + 1}`, index: ptsA.length, rowNum: i + 1, label, raw: String(rawA).trim(), lat: p.lat, lng: p.lng, swapped: p.swapped });
+                : (refA || `A${ptsA.length + 1}`);
+              ptsA.push({
+                id: `A${ptsA.length + 1}`,
+                index: ptsA.length,
+                rowNum: i + 1,
+                label,
+                ref: refA,
+                refNorm: refA.toLowerCase(),
+                raw: String(rawA).trim(),
+                lat: p.lat,
+                lng: p.lng,
+                swapped: p.swapped,
+              });
             } else {
-              invalids.push(`Baris ${i + 1} (A): "${String(rawA).trim()}"`);
+              invalids.push(`Baris ${i + 1} (${colLetter(colA)}): "${String(rawA).trim()}"`);
             }
           }
 
@@ -2201,12 +2326,24 @@
             const p = parseCoordPair(rawB);
             if (p) {
               if (p.swapped) swappedCount++;
+              const refB = getRef(row, refBCol);
               const label = lblB >= 0 && String(row[lblB] ?? '').trim() !== ''
                 ? String(row[lblB]).trim()
-                : `B${ptsB.length + 1}`;
-              ptsB.push({ id: `B${ptsB.length + 1}`, index: ptsB.length, rowNum: i + 1, label, raw: String(rawB).trim(), lat: p.lat, lng: p.lng, swapped: p.swapped });
+                : (refB || `F${ptsB.length + 1}`);
+              ptsB.push({
+                id: `B${ptsB.length + 1}`,
+                index: ptsB.length,
+                rowNum: i + 1,
+                label,
+                ref: refB,
+                refNorm: refB.toLowerCase(),
+                raw: String(rawB).trim(),
+                lat: p.lat,
+                lng: p.lng,
+                swapped: p.swapped,
+              });
             } else {
-              invalids.push(`Baris ${i + 1} (B): "${String(rawB).trim()}"`);
+              invalids.push(`Baris ${i + 1} (${colLetter(colB)}): "${String(rawB).trim()}"`);
             }
           }
         }
@@ -2225,12 +2362,24 @@
             const p = parseCoordPair(`${ra};${ga}`);
             if (p) {
               if (p.swapped) swappedCount++;
+              const refA = getRef(row, refACol);
               const label = lblA >= 0 && String(row[lblA] ?? '').trim() !== ''
                 ? String(row[lblA]).trim()
-                : `A${ptsA.length + 1}`;
-              ptsA.push({ id: `A${ptsA.length + 1}`, index: ptsA.length, rowNum: i + 1, label, raw: `${p.lat}, ${p.lng}`, lat: p.lat, lng: p.lng, swapped: p.swapped });
+                : (refA || `A${ptsA.length + 1}`);
+              ptsA.push({
+                id: `A${ptsA.length + 1}`,
+                index: ptsA.length,
+                rowNum: i + 1,
+                label,
+                ref: refA,
+                refNorm: refA.toLowerCase(),
+                raw: `${p.lat}, ${p.lng}`,
+                lat: p.lat,
+                lng: p.lng,
+                swapped: p.swapped,
+              });
             } else {
-              invalids.push(`Baris ${i + 1} (A): "${ra}, ${ga}"`);
+              invalids.push(`Baris ${i + 1} (Awal): "${ra}, ${ga}"`);
             }
           }
 
@@ -2239,12 +2388,24 @@
             const p = parseCoordPair(`${rb};${gb}`);
             if (p) {
               if (p.swapped) swappedCount++;
+              const refB = getRef(row, refBCol);
               const label = lblB >= 0 && String(row[lblB] ?? '').trim() !== ''
                 ? String(row[lblB]).trim()
-                : `B${ptsB.length + 1}`;
-              ptsB.push({ id: `B${ptsB.length + 1}`, index: ptsB.length, rowNum: i + 1, label, raw: `${p.lat}, ${p.lng}`, lat: p.lat, lng: p.lng, swapped: p.swapped });
+                : (refB || `B${ptsB.length + 1}`);
+              ptsB.push({
+                id: `B${ptsB.length + 1}`,
+                index: ptsB.length,
+                rowNum: i + 1,
+                label,
+                ref: refB,
+                refNorm: refB.toLowerCase(),
+                raw: `${p.lat}, ${p.lng}`,
+                lat: p.lat,
+                lng: p.lng,
+                swapped: p.swapped,
+              });
             } else {
-              invalids.push(`Baris ${i + 1} (B): "${rb}, ${gb}"`);
+              invalids.push(`Baris ${i + 1} (Far End): "${rb}, ${gb}"`);
             }
           }
         }
@@ -2259,9 +2420,27 @@
       $('routeReadyA').textContent = ptsA.length;
       updateEstimateRequests();
 
+      // Count blocked matches if exclusion rule is enabled
+      let blockedAllCount = 0;
+      let pairBlockedCount = 0;
+      if (state.excludeSameRef && ptsA.length && ptsB.length) {
+        ptsA.forEach((a) => {
+          if (!a.refNorm) return;
+          const eligible = ptsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm));
+          pairBlockedCount += (ptsB.length - eligible.length);
+          if (eligible.length === 0) blockedAllCount++;
+        });
+      }
+
       // Warning banner
       const warnEl = $('parseWarning');
       const msgs = [];
+      if (state.excludeSameRef && pairBlockedCount > 0) {
+        msgs.push(`Aturan <b>A ≠ E</b> aktif: <b>${pairBlockedCount}</b> pasangan dengan Ref sama otomatis dikecualikan.`);
+      }
+      if (blockedAllCount > 0) {
+        msgs.push(`<b>${blockedAllCount} titik awal</b> tidak punya kandidat Far End lain (semua Ref sama).`);
+      }
       if (swappedCount > 0) {
         msgs.push(`<b>${swappedCount} titik</b> otomatis ditukar dari format <em>lng, lat</em> menjadi <em>lat, lng</em>.`);
       }
@@ -2277,10 +2456,15 @@
       }
 
       // Preview table (first 3 A + first 3 B)
+      const showRefCol = (refACol >= 0 || refBCol >= 0);
+      $('previewHead').innerHTML = showRefCol
+        ? '<tr><th>Tipe</th><th>Ref</th><th>Lat, Lng</th></tr>'
+        : '<tr><th>Tipe</th><th>Label</th><th>Lat, Lng</th></tr>';
+
       const tbody = $('previewBody');
       const previewItems = [
-        ...ptsA.slice(0, 3).map((p) => ({ type: 'A', color: 'var(--origin)', ...p })),
-        ...ptsB.slice(0, 3).map((p) => ({ type: 'B', color: 'var(--target)', ...p })),
+        ...ptsA.slice(0, 3).map((p) => ({ type: 'Awal', color: 'var(--origin)', ...p })),
+        ...ptsB.slice(0, 3).map((p) => ({ type: 'FE', color: 'var(--target)', ...p })),
       ];
       if (previewItems.length === 0) {
         tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--ink-muted);font-family:var(--font-sans);">Belum ada koordinat valid terdeteksi</td></tr>';
@@ -2289,7 +2473,7 @@
           .map(
             (p) => `<tr>
               <td><span style="font-family:var(--font-sans);font-weight:700;color:${p.color};">● ${p.type}</span></td>
-              <td style="font-family:var(--font-sans);">${escapeHtml(p.label)}</td>
+              <td style="font-family:var(--font-sans);">${escapeHtml(showRefCol ? (p.ref || '-') : p.label)}</td>
               <td>${formatCoord(p.lat, p.lng, 5)}</td>
             </tr>`
           )
@@ -2302,10 +2486,11 @@
       if (hintEl) {
         if (ready) {
           hintEl.style.color = 'var(--target)';
-          hintEl.innerHTML = `Siap menghitung <b>${ptsA.length} titik A</b> ke kandidat <b>${ptsB.length} titik B</b>.`;
+          const ruleNote = state.excludeSameRef ? ' (filter Ref ≠ aktif)' : '';
+          hintEl.innerHTML = `Siap menghitung <b>${ptsA.length} titik Awal</b> ke <b>${ptsB.length} kandidat Far End</b>${ruleNote}.`;
         } else {
           hintEl.style.color = 'var(--ink-muted)';
-          hintEl.innerHTML = `Butuh minimal 1 titik valid di A &amp; B (sekarang: <b>${ptsA.length} A</b>, <b>${ptsB.length} B</b>). Cek pemetaan kolom di Tab 1.`;
+          hintEl.innerHTML = `Butuh minimal 1 titik valid di Awal &amp; Far End (sekarang: <b>${ptsA.length} Awal</b>, <b>${ptsB.length} Far End</b>). Cek pemetaan kolom di Tab 1.`;
         }
       }
       renderMapPointsAndRoutes(true);
@@ -2376,8 +2561,36 @@
       switchTab('route');
     }
 
+    function loadSampleBFData() {
+      state.fileName = 'contoh_bf_aturan_ae.xlsx';
+      state.workbook = null;
+      $('sheetSelectWrap').style.display = 'none';
+
+      // Kolom A=Ref Awal, B=Koord Awal, C=Nama Awal, D=Catatan, E=Ref Far End, F=Koord Far End
+      // Sengaja menaruh SITE-01 di Col E & F dengan koordinat sama persis agar terlihat aturan A ≠ E melewatinya!
+      const sampleRows = [
+        ['Ref_A (ID Awal)', 'Titik_B (Koord Awal)', 'Nama_Awal', 'Kota', 'Ref_E (ID Far End)', 'Titik_F (Koord Far End)'],
+        ['SITE-01', '-6.17539, 106.82715', 'Site Monas', 'Jakpus', 'SITE-01', '-6.17539, 106.82715'],
+        ['SITE-02', '-6.22501, 106.80904', 'Site SCBD', 'Jaksel', 'SITE-02', '-6.22501, 106.80904'],
+        ['SITE-03', '-6.20876, 106.84560', 'Site Manggarai', 'Jaksel', 'SITE-03', '-6.20876, 106.84560'],
+        ['SITE-04', '-6.18649, 106.79803', 'Site Tanah Abang', 'Jakpus', 'SITE-04', '-6.18649, 106.79803'],
+        ['SITE-05', '-6.24420, 106.87120', 'Site Cawang', 'Jaktim', 'SITE-05', '-6.24420, 106.87120'],
+        ['SITE-06', '-6.17017, 106.88320', 'Site Pulomas', 'Jaktim', 'SITE-06', '-6.17017, 106.88320'],
+      ];
+
+      onRawRowsLoaded(sampleRows);
+      showToast('Contoh B & F (aturan A ≠ E) dimuat! SITE-01 tidak akan konek ke SITE-01.', 4200);
+      switchTab('route');
+    }
+
     function downloadTemplateExcel() {
-      const rows = [
+      const bfRows = [
+        ['Kolom_A (Ref Awal)', 'Kolom_B (Koord Awal)', 'Nama_Awal (Opsional)', 'Catatan', 'Kolom_E (Ref Far End)', 'Kolom_F (Koord Far End)'],
+        ['SITE-01', '-6.17539, 106.82715', 'Site Monas', '', 'SITE-01', '-6.17539, 106.82715'],
+        ['SITE-02', '-6.22501, 106.80904', 'Site SCBD', '', 'SITE-02', '-6.22501, 106.80904'],
+        ['SITE-03', '-6.20876, 106.84560', 'Site Manggarai', '', 'SITE-03', '-6.20876, 106.84560'],
+      ];
+      const abRows = [
         ['Kolom_A (Titik Asal)', 'Kolom_B (Kandidat Tujuan)', 'Nama_A (Opsional)', 'Nama_B (Opsional)'],
         ['-6.17539, 106.82715', '-6.20876, 106.84560', 'Toko 1', 'Gudang Pusat'],
         ['-6.22501, 106.80904', '-6.18649, 106.79803', 'Toko 2', 'Gudang Barat'],
@@ -2386,14 +2599,19 @@
       ];
 
       if (typeof XLSX !== 'undefined') {
-        const ws = XLSX.utils.aoa_to_sheet(rows);
-        ws['!cols'] = [{ wch: 24 }, { wch: 26 }, { wch: 20 }, { wch: 20 }];
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Template_Koordinat');
+        const wsBF = XLSX.utils.aoa_to_sheet(bfRows);
+        wsBF['!cols'] = [{ wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 14 }, { wch: 22 }, { wch: 24 }];
+        XLSX.utils.book_append_sheet(wb, wsBF, 'Mode_BF_Aturan_AE');
+
+        const wsAB = XLSX.utils.aoa_to_sheet(abRows);
+        wsAB['!cols'] = [{ wch: 24 }, { wch: 26 }, { wch: 20 }, { wch: 20 }];
+        XLSX.utils.book_append_sheet(wb, wsAB, 'Mode_AB_Sederhana');
+
         XLSX.writeFile(wb, 'template_rute_terdekat.xlsx');
-        showToast('Template Excel berhasil didownload.');
+        showToast('Template Excel (2 sheet: B&F + A&B) berhasil didownload.');
       } else {
-        downloadCsvRows(rows, 'template_rute_terdekat.csv');
+        downloadCsvRows(bfRows, 'template_bf_aturan_ae.csv');
         showToast('SheetJS tidak tersedia, didownload sebagai template CSV.');
       }
     }
@@ -2551,7 +2769,8 @@
       $('progressLabel').textContent = `Menghitung ${state.pointsA.length} titik A...`;
 
       let fallbackCount = 0;
-      const totalReqs = state.pointsA.length * Math.min(topK, state.pointsB.length);
+      let skippedAllCount = 0;
+      const totalReqs = state.pointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
       let doneReqs = 0;
 
       try {
@@ -2562,11 +2781,22 @@
           }
 
           const a = state.pointsA[i];
+          // Enforce Ref Awal ≠ Ref Far End (e.g., Kolom A ≠ Kolom E)
+          const eligibleB = state.excludeSameRef && a.refNorm
+            ? state.pointsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm))
+            : state.pointsB;
+          const excludedCount = state.pointsB.length - eligibleB.length;
+
+          if (!eligibleB.length) {
+            skippedAllCount++;
+            continue;
+          }
+
           // Pre-filter by Haversine distance
-          const candidates = state.pointsB
+          const candidates = eligibleB
             .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
             .sort((x, y) => x.straightKm - y.straightKm)
-            .slice(0, Math.min(topK, state.pointsB.length));
+            .slice(0, Math.min(topK, eligibleB.length));
 
           let best = null;
           for (let c = 0; c < candidates.length; c++) {
@@ -2576,7 +2806,7 @@
             const r = await getRoadRoute(a, cand.b, mode);
             doneReqs++;
 
-            const reqPct = Math.round((doneReqs / Math.max(1, totalReqs)) * 100);
+            const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
             $('progressFill').style.width = `${reqPct}%`;
             $('progressPct').textContent = `${reqPct}%`;
             $('progressLabel').textContent = `Titik ${i + 1} / ${state.pointsA.length} (${doneReqs}/${totalReqs} rute)`;
@@ -2596,6 +2826,7 @@
                 isFallback: r.isFallback,
                 modeLabel: MODE_META[mode].label,
                 testedCount: candidates.length,
+                excludedCount,
                 gmapsUrl: buildGmapsUrl(a, cand.b, mode),
               };
             }
@@ -2625,11 +2856,15 @@
       if (state.results.length > 0) {
         selectResult(0, true);
         switchTab('results');
-        if (fallbackCount > 0) {
+        if (skippedAllCount > 0) {
+          showToast(`Selesai! (${skippedAllCount} titik dilewati karena semua Ref sama.)`, 4200);
+        } else if (fallbackCount > 0) {
           showToast(`Selesai! (${fallbackCount} rute memakai fallback engine.)`, 4000);
         } else {
           showToast(`Selesai! ${state.results.length} rute terdekat ditemukan.`);
         }
+      } else if (skippedAllCount > 0) {
+        showToast('Tidak ada rute valid: semua kandidat Far End memiliki Ref sama dengan Ref Awal.', 4500);
       }
     }
 
@@ -2645,6 +2880,8 @@
         arr = arr.filter(({ r }) =>
           r.a.label.toLowerCase().includes(q) ||
           r.b.label.toLowerCase().includes(q) ||
+          (r.a.ref || '').toLowerCase().includes(q) ||
+          (r.b.ref || '').toLowerCase().includes(q) ||
           r.a.raw.toLowerCase().includes(q) ||
           r.b.raw.toLowerCase().includes(q)
         );
@@ -2682,6 +2919,9 @@
           const isSel = origIdx === state.selectedIdx;
           const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
           const mins = Math.max(1, Math.round(r.durationMin));
+          const skipBadge = r.excludedCount > 0
+            ? `<span class="pill" title="Kandidat Far End dengan Ref sama yang otomatis dilewati">${r.excludedCount} diskip (≠)</span>`
+            : '';
           return `
             <div class="result-item ${isSel ? 'selected' : ''}" data-idx="${origIdx}">
               <div class="result-top">
@@ -2695,7 +2935,10 @@
                 </div>
               </div>
               <div class="result-meta">
-                <span class="${pillCls}">${escapeHtml(r.engine)}</span>
+                <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                  <span class="${pillCls}">${escapeHtml(r.engine)}</span>
+                  ${skipBadge}
+                </span>
                 <a class="result-link" href="${escapeHtml(r.gmapsUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">Google Maps ↗</a>
               </div>
             </div>
@@ -2744,17 +2987,20 @@
     function buildExportAoA() {
       const header = [
         'No',
-        'Label A',
-        'Input Kolom A',
-        'Lat A',
-        'Lng A',
-        'Label B Terdekat',
-        'Input Kolom B',
-        'Lat B',
-        'Lng B',
+        'Ref Awal (A)',
+        'Label Awal',
+        'Koord Awal',
+        'Lat Awal',
+        'Lng Awal',
+        'Ref Far End (E)',
+        'Label Far End Terdekat',
+        'Koord Far End',
+        'Lat Far End',
+        'Lng Far End',
         'Jarak Rute (km)',
         'Jarak Garis Lurus (km)',
         'Estimasi Waktu (menit)',
+        'Kandidat Diskip (Ref=)',
         'Moda',
         'Engine Routing',
         'Status',
@@ -2762,10 +3008,12 @@
       ];
       const body = state.results.map((r, i) => [
         i + 1,
+        r.a.ref || '',
         r.a.label,
         r.a.raw,
         Number(r.a.lat.toFixed(6)),
         Number(r.a.lng.toFixed(6)),
+        r.b.ref || '',
         r.b.label,
         r.b.raw,
         Number(r.b.lat.toFixed(6)),
@@ -2773,6 +3021,7 @@
         Number(r.distanceKm.toFixed(3)),
         Number(r.straightKm.toFixed(3)),
         Number(r.durationMin.toFixed(1)),
+        r.excludedCount || 0,
         r.modeLabel,
         r.engine,
         r.isFallback ? 'Fallback' : 'OK',
@@ -2812,24 +3061,31 @@
       if (typeof XLSX !== 'undefined') {
         const ws = XLSX.utils.aoa_to_sheet(aoa);
         ws['!cols'] = [
-          { wch: 5 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
-          { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
-          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 22 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
+          { wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 16 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
         ];
 
         const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
         const avgKm = totalKm / state.results.length;
         const maxR = state.results.reduce((m, r) => (r.distanceKm > m.distanceKm ? r : m), state.results[0]);
         const minR = state.results.reduce((m, r) => (r.distanceKm < m.distanceKm ? r : m), state.results[0]);
+        const refACol = parseInt($('selRefA').value, 10);
+        const refBCol = parseInt($('selRefB').value, 10);
+        const ruleText = state.excludeSameRef && refACol >= 0 && refBCol >= 0
+          ? `Aktif: Kolom ${colLetter(refACol)} ≠ Kolom ${colLetter(refBCol)}`
+          : 'Tidak aktif';
 
         const summaryAoA = [
           ['RINGKASAN HASIL RUTE TERDEKAT'],
           ['Tanggal Export', new Date().toLocaleString('id-ID')],
           ['File Sumber', state.fileName || 'Input Manual'],
+          ['Mode Kolom', state.coordFormat === 'bf' ? 'B & F (dengan Ref A ≠ E)' : state.coordFormat === 'split' ? 'Lat & Lng Terpisah' : 'A & B Sederhana'],
+          ['Aturan Pengecualian', ruleText],
           ['Moda Kendaraan', MODE_META[state.mode].label],
           ['Kriteria Pemilihan', $('selMetric').value === 'duration' ? 'Waktu Tempuh Tercepat' : 'Jarak Rute Terpendek'],
-          ['Jumlah Titik A Diproses', state.results.length],
-          ['Jumlah Kandidat B', state.pointsB.length],
+          ['Jumlah Titik Awal Diproses', state.results.length],
+          ['Jumlah Kandidat Far End', state.pointsB.length],
           ['Total Jarak Rute (km)', Number(totalKm.toFixed(3))],
           ['Rata-rata Jarak Rute (km)', Number(avgKm.toFixed(3))],
           ['Terdekat', `${minR.a.label} → ${minR.b.label} (${minR.distanceKm.toFixed(2)} km)`],
@@ -3044,10 +3300,13 @@
       $('fileInput').value = '';
       $('fileBanner').style.display = 'none';
       $('mappingSection').style.display = 'none';
-      $('inputTips').style.display = 'block';
+      $('inputTips').style.display = 'flex';
       $('mapDetailCard').classList.remove('show');
       $('progressBox').classList.remove('active');
       $('btnCalculate').disabled = true;
+      state.excludeSameRef = false;
+      $('chkExcludeSameRef').checked = false;
+      syncRefRuleUI();
       const hintEl = $('calcHint');
       if (hintEl) {
         hintEl.style.color = 'var(--ink-muted)';
@@ -3071,6 +3330,7 @@
 
       // Header Actions
       $('btnLoadSample').addEventListener('click', loadSampleData);
+      $('btnLoadSampleBF').addEventListener('click', loadSampleBFData);
       $('btnDownloadTemplate').addEventListener('click', downloadTemplateExcel);
 
       // Source Type Toggle
@@ -3133,9 +3393,11 @@
         extractPoints();
       });
       $('fmtPairBtn').addEventListener('click', () => setCoordFormat('pair', true));
+      $('fmtBFBtn').addEventListener('click', () => setCoordFormat('bf', true));
       $('fmtSplitBtn').addEventListener('click', () => setCoordFormat('split', true));
+      $('chkExcludeSameRef').addEventListener('change', extractPoints);
 
-      ['selColA', 'selColB', 'selLabelA', 'selLabelB', 'selLatA', 'selLngA', 'selLatB', 'selLngB', 'selSplitLabelA', 'selSplitLabelB']
+      ['selColA', 'selColB', 'selLabelA', 'selLabelB', 'selLatA', 'selLngA', 'selLatB', 'selLngB', 'selSplitLabelA', 'selSplitLabelB', 'selRefA', 'selRefB']
         .forEach((id) => $(id).addEventListener('change', extractPoints));
 
       $('btnClearData').addEventListener('click', clearAllData);
