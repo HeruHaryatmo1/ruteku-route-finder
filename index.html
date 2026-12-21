@@ -1567,6 +1567,42 @@
               </div>
             </div>
 
+            <!-- Group & Batch Selector (for large datasets) -->
+            <div id="batchPanel" style="display:none; padding:10px 11px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--surface-subtle); flex-direction:column; gap:8px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span style="font-size:11.5px; font-weight:700; color:var(--ink);">Bagi Batch / Grup (Biar Cepat &amp; Ringan)</span>
+                <span id="batchCountTag" class="pill" style="font-size:10px;">Semua</span>
+              </div>
+              <div id="groupFilterWrap" class="field" style="display:none;">
+                <label for="selGroupFilter" style="font-size:11.5px;">Filter Grup (Ref Awal / Subring)</label>
+                <select id="selGroupFilter"></select>
+              </div>
+              <div class="field-grid">
+                <div class="field">
+                  <label for="selBatchSize" style="font-size:11.5px;">Ukuran Batch</label>
+                  <select id="selBatchSize">
+                    <option value="0">Semua sekaligus</option>
+                    <option value="50">50 titik / batch</option>
+                    <option value="100">100 titik / batch</option>
+                    <option value="200">200 titik / batch</option>
+                    <option value="300">300 titik / batch</option>
+                    <option value="500">500 titik / batch</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="selBatchIndex" style="font-size:11.5px;">Batch Aktif</label>
+                  <div style="display:flex; gap:4px; align-items:center;">
+                    <button type="button" id="btnPrevBatch" class="btn btn-sm" style="padding:7px 8px;" title="Batch sebelumnya">‹</button>
+                    <select id="selBatchIndex" style="min-width:0; flex:1;"></select>
+                    <button type="button" id="btnNextBatch" class="btn btn-sm" style="padding:7px 8px;" title="Batch berikutnya">›</button>
+                  </div>
+                </div>
+              </div>
+              <div id="batchHelpText" style="font-size:11px; color:var(--ink-muted); line-height:1.35;">
+                Semua kandidat Far End tetap dicek dengan aturan yang sama. Export hasil per batch lalu klik <b>›</b>.
+              </div>
+            </div>
+
             <div id="routeRuleBadge" class="info-note warn" style="display:none; font-size:11.5px; padding:8px 10px;"></div>
 
             <div style="display:flex; flex-direction:column; gap:8px;">
@@ -1794,6 +1830,11 @@
       selectedIdx: null,
       resultPage: 1,
       resultPageSize: 100,
+      groupFilter: '__all__',
+      batchSize: 0,
+      batchIndex: 0,
+      lastRunLabel: '',
+      lastRunSlug: '',
       showAllRoutes: true,
       isRunning: false,
       stopRequested: false,
@@ -2562,30 +2603,158 @@
 
       const ready = finalA.length > 0 && finalB.length > 0;
       $('btnCalculate').disabled = !ready;
-      const hintEl = $('calcHint');
-      if (hintEl) {
-        if (ready) {
-          hintEl.style.color = 'var(--target)';
-          const ruleNote = state.excludeSameRef ? ' (filter Ref ≠ aktif)' : '';
-          hintEl.innerHTML = `Siap menghitung <b>${finalA.length} titik Awal</b> ke <b>${finalB.length} kandidat Far End</b>${ruleNote}.`;
-        } else {
-          hintEl.style.color = 'var(--ink-muted)';
-          hintEl.innerHTML = `Butuh minimal 1 titik valid di Awal &amp; Far End (sekarang: <b>${finalA.length} Awal</b>, <b>${finalB.length} Far End</b>). Cek pemetaan kolom di Tab 1.`;
-        }
-      }
+      populateBatchControls(true);
       renderMapPointsAndRoutes(true);
       updateTabStates();
     }
 
+    function getGroupFilteredPointsA() {
+      if (!state.groupFilter || state.groupFilter === '__all__') return state.pointsA;
+      return state.pointsA.filter((p) => (p.ref || '') === state.groupFilter);
+    }
+
+    function getActiveBatchInfo() {
+      const filtered = getGroupFilteredPointsA();
+      const filteredTotal = filtered.length;
+      const size = parseInt(state.batchSize, 10) || 0;
+      if (!filteredTotal) {
+        return { points: [], filteredTotal: 0, totalBatches: 1, batchIndex: 0, startNum: 0, endNum: 0, label: 'Kosong', slug: '' };
+      }
+      if (size <= 0 || size >= filteredTotal) {
+        const grpLbl = state.groupFilter !== '__all__' ? `Grup ${state.groupFilter}` : 'Semua titik';
+        const grpSlug = state.groupFilter !== '__all__'
+          ? '_' + state.groupFilter.replace(/[^a-zA-Z0-9_-]+/g, '_')
+          : '';
+        return { points: filtered, filteredTotal, totalBatches: 1, batchIndex: 0, startNum: 1, endNum: filteredTotal, label: `${grpLbl} (${filteredTotal.toLocaleString('id-ID')})`, slug: grpSlug };
+      }
+      const totalBatches = Math.ceil(filteredTotal / size);
+      const idx = Math.max(0, Math.min(state.batchIndex, totalBatches - 1));
+      const start = idx * size;
+      const end = Math.min(filteredTotal, start + size);
+      const grpPrefix = state.groupFilter !== '__all__' ? `${state.groupFilter} • ` : '';
+      const grpSlug = state.groupFilter !== '__all__'
+        ? '_' + state.groupFilter.replace(/[^a-zA-Z0-9_-]+/g, '_')
+        : '';
+      return {
+        points: filtered.slice(start, end),
+        filteredTotal,
+        totalBatches,
+        batchIndex: idx,
+        startNum: start + 1,
+        endNum: end,
+        label: `${grpPrefix}Batch ${idx + 1}/${totalBatches} (${start + 1}–${end})`,
+        slug: `${grpSlug}_batch${idx + 1}_${start + 1}-${end}`,
+      };
+    }
+
+    function populateBatchControls(autoPickSize = false) {
+      const panel = $('batchPanel');
+      if (!panel) return;
+      const hasData = state.pointsA.length > 0 && state.pointsB.length > 0;
+      panel.style.display = hasData ? 'flex' : 'none';
+      if (!hasData) {
+        updateEstimateRequests();
+        return;
+      }
+
+      // Build unique group list from Ref Awal (if present)
+      const groupCounts = new Map();
+      state.pointsA.forEach((p) => {
+        if (p.ref) groupCounts.set(p.ref, (groupCounts.get(p.ref) || 0) + 1);
+      });
+      const groupNames = [...groupCounts.keys()].sort((a, b) => a.localeCompare(b));
+      const gWrap = $('groupFilterWrap');
+      const gSel = $('selGroupFilter');
+      if (groupNames.length >= 2) {
+        gWrap.style.display = 'flex';
+        if (state.groupFilter !== '__all__' && !groupCounts.has(state.groupFilter)) {
+          state.groupFilter = '__all__';
+        }
+        gSel.innerHTML =
+          `<option value="__all__">Semua grup (${state.pointsA.length.toLocaleString('id-ID')} titik)</option>` +
+          groupNames.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)} (${groupCounts.get(g).toLocaleString('id-ID')} titik)</option>`).join('');
+        gSel.value = state.groupFilter;
+      } else {
+        gWrap.style.display = 'none';
+        state.groupFilter = '__all__';
+      }
+
+      const filtered = getGroupFilteredPointsA();
+      if (autoPickSize) {
+        // Auto-select safe 200/batch when large file is loaded so laptop stays cool & snappy
+        state.batchSize = filtered.length > 200 ? 200 : 0;
+        state.batchIndex = 0;
+      }
+      $('selBatchSize').value = String(state.batchSize);
+
+      const info = getActiveBatchInfo();
+      state.batchIndex = info.batchIndex;
+
+      const idxSel = $('selBatchIndex');
+      if (info.totalBatches <= 1) {
+        idxSel.innerHTML = `<option value="0">1 / 1 (${info.filteredTotal.toLocaleString('id-ID')})</option>`;
+        idxSel.disabled = true;
+      } else {
+        const size = parseInt(state.batchSize, 10);
+        let opts = '';
+        for (let b = 0; b < info.totalBatches; b++) {
+          const s = b * size + 1;
+          const e = Math.min(info.filteredTotal, (b + 1) * size);
+          opts += `<option value="${b}">#${b + 1} (${s}–${e})</option>`;
+        }
+        idxSel.innerHTML = opts;
+        idxSel.disabled = false;
+        idxSel.value = String(info.batchIndex);
+      }
+
+      $('btnPrevBatch').disabled = info.batchIndex <= 0;
+      $('btnNextBatch').disabled = info.batchIndex >= info.totalBatches - 1;
+      $('batchCountTag').textContent = info.totalBatches > 1
+        ? `Batch ${info.batchIndex + 1}/${info.totalBatches}`
+        : `${info.points.length.toLocaleString('id-ID')} titik`;
+
+      const helpEl = $('batchHelpText');
+      if (helpEl) {
+        if (info.totalBatches > 1) {
+          helpEl.innerHTML = `Memproses titik <b>${info.startNum.toLocaleString('id-ID')}–${info.endNum.toLocaleString('id-ID')}</b> dari ${info.filteredTotal.toLocaleString('id-ID')} titik Awal (semua ${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End tetap dicek). Export hasil lalu klik <b>›</b>.`;
+        } else {
+          helpEl.innerHTML = `Semua <b>${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End</b> tetap dicek dengan aturan yang sama.`;
+        }
+      }
+
+      updateEstimateRequests();
+    }
+
     function updateEstimateRequests() {
+      const info = getActiveBatchInfo();
+      const batchLen = info.points.length;
       const k = Math.min(parseInt($('selTopK').value, 10) || 5, Math.max(0, state.pointsB.length));
-      const est = state.pointsA.length * k;
+      const est = batchLen * k;
+      $('routeReadyA').textContent = batchLen.toLocaleString('id-ID');
       $('estRequests').textContent = est.toLocaleString('id-ID');
+
+      const hintEl = $('calcHint');
+      if (hintEl) {
+        if (batchLen > 0 && state.pointsB.length > 0) {
+          hintEl.style.color = 'var(--target)';
+          const ruleNote = state.excludeSameRef ? ' • Ref ≠ aktif' : '';
+          hintEl.innerHTML = info.totalBatches > 1
+            ? `Siap hitung <b>${info.label}</b> (${batchLen} Awal → ${state.pointsB.length.toLocaleString('id-ID')} FE${ruleNote}).`
+            : `Siap menghitung <b>${batchLen.toLocaleString('id-ID')} titik Awal</b> ke <b>${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End</b>${ruleNote}.`;
+        } else {
+          hintEl.style.color = 'var(--ink-muted)';
+          hintEl.innerHTML = `Butuh minimal 1 titik valid di Awal &amp; Far End (sekarang: <b>${state.pointsA.length} Awal</b>, <b>${state.pointsB.length} Far End</b>). Cek pemetaan kolom di Tab 1.`;
+        }
+      }
+
       const warn = $('largeBatchWarn');
       if (warn) {
-        if (est > 500) {
+        if (est > 1500) {
           warn.style.display = 'block';
-          warn.innerHTML = `<b>Dataset besar (~${est.toLocaleString('id-ID')} request):</b> Agar ringan &amp; tidak kena batas server publik, pastikan <b>Gabungkan titik duplikat</b> aktif di Tab 1, pilih <b>Top 3</b>, atau proses bertahap per 200–300 baris. Klik <b>Hentikan</b> kapan saja untuk langsung export hasil sementara.`;
+          warn.innerHTML = `<b>Batch masih besar (~${est.toLocaleString('id-ID')} request):</b> Disarankan perkecil <b>Ukuran Batch</b> ke <b>100–200 titik</b> &amp; pilih <b>Top 3</b> agar ringan dan cepat. Klik <b>Hentikan</b> kapan saja untuk export hasil sementara.`;
+        } else if (est > 500) {
+          warn.style.display = 'block';
+          warn.innerHTML = `<b>Estimasi ~${est.toLocaleString('id-ID')} request</b> (cukup aman). Pilih <b>Top 3</b> atau <b>Mobil (OSRM)</b> kalau ingin lebih cepat.`;
         } else {
           warn.style.display = 'none';
         }
@@ -2852,7 +3021,9 @@
     ===================================================================== */
     async function runCalculation() {
       if (state.isRunning) return;
-      if (!state.pointsA.length || !state.pointsB.length) {
+      const batch = getActiveBatchInfo();
+      const targetPointsA = batch.points;
+      if (!targetPointsA.length || !state.pointsB.length) {
         showToast('Pastikan ada titik valid di Kolom A dan Kolom B.');
         return;
       }
@@ -2860,35 +3031,37 @@
       const topK = parseInt($('selTopK').value, 10) || 5;
       const metric = $('selMetric').value; // 'distance' | 'duration'
       const mode = state.mode;
-      const skipWinnerGeom = state.pointsA.length > 500; // avoid huge RAM usage on very big datasets
+      const skipWinnerGeom = targetPointsA.length > 500; // avoid huge RAM usage on very big datasets
 
       state.isRunning = true;
       state.stopRequested = false;
       state.results = [];
       state.selectedIdx = null;
       state.resultPage = 1;
+      state.lastRunLabel = batch.label;
+      state.lastRunSlug = batch.slug;
 
       $('btnCalculate').style.display = 'none';
       $('btnStop').style.display = 'inline-flex';
       $('progressBox').classList.add('active');
       $('progressFill').style.width = '0%';
       $('progressPct').textContent = '0%';
-      $('progressLabel').textContent = `Menghitung ${state.pointsA.length} titik A...`;
+      $('progressLabel').textContent = `Menghitung ${targetPointsA.length} titik (${batch.label})...`;
 
       let fallbackCount = 0;
       let skippedAllCount = 0;
-      const totalReqs = state.pointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
+      const totalReqs = targetPointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
       let doneReqs = 0;
       let lastUiTick = 0;
 
       try {
-        for (let i = 0; i < state.pointsA.length; i++) {
+        for (let i = 0; i < targetPointsA.length; i++) {
           if (state.stopRequested) {
-            showToast(`Proses dihentikan pada ${i}/${state.pointsA.length} titik.`);
+            showToast(`Proses dihentikan pada ${i}/${targetPointsA.length} titik.`);
             break;
           }
 
-          const a = state.pointsA[i];
+          const a = targetPointsA[i];
           // Enforce Ref Awal ≠ Ref Far End (e.g., Kolom A ≠ Kolom E)
           const eligibleB = state.excludeSameRef && a.refNorm
             ? state.pointsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm))
@@ -2921,7 +3094,7 @@
               const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
               $('progressFill').style.width = `${reqPct}%`;
               $('progressPct').textContent = `${reqPct}%`;
-              $('progressLabel').textContent = `Titik ${i + 1} / ${state.pointsA.length} (${doneReqs}/${totalReqs} rute)`;
+              $('progressLabel').textContent = `Titik ${i + 1} / ${targetPointsA.length} (${doneReqs}/${totalReqs} rute)`;
               $('progressSub').textContent = `${a.label} → uji ${cand.b.label}...`;
             }
 
@@ -2976,7 +3149,9 @@
       if (state.results.length > 0) {
         selectResult(0, true);
         switchTab('results');
-        if (skippedAllCount > 0) {
+        if (batch.totalBatches > 1 && batch.batchIndex + 1 < batch.totalBatches && !state.stopRequested) {
+          showToast(`Batch ${batch.batchIndex + 1}/${batch.totalBatches} selesai! Export dulu, lalu pilih Batch ${batch.batchIndex + 2} di Tab 2.`, 4800);
+        } else if (skippedAllCount > 0) {
           showToast(`Selesai! (${skippedAllCount} titik dilewati karena semua Ref sama.)`, 4200);
         } else if (fallbackCount > 0) {
           showToast(`Selesai! (${fallbackCount} rute memakai fallback engine.)`, 4000);
@@ -3263,16 +3438,18 @@
           ? `Aktif: Kolom ${colLetter(refACol)} ≠ Kolom ${colLetter(refBCol)}`
           : 'Tidak aktif';
 
+        const batchSlug = state.lastRunSlug || '';
         const summaryAoA = [
           ['RINGKASAN HASIL RUTE TERDEKAT'],
           ['Tanggal Export', new Date().toLocaleString('id-ID')],
           ['File Sumber', state.fileName || 'Input Manual'],
+          ['Batch / Grup', state.lastRunLabel || 'Semua titik'],
           ['Mode Kolom', state.coordFormat === 'bf' ? 'B & F (dengan Ref A ≠ E)' : state.coordFormat === 'split' ? 'Lat & Lng Terpisah' : 'A & B Sederhana'],
           ['Aturan Pengecualian', ruleText],
           ['Moda Kendaraan', MODE_META[state.mode].label],
           ['Kriteria Pemilihan', $('selMetric').value === 'duration' ? 'Waktu Tempuh Tercepat' : 'Jarak Rute Terpendek'],
           ['Jumlah Titik Awal Diproses', state.results.length],
-          ['Jumlah Kandidat Far End', state.pointsB.length],
+          ['Total Kandidat Far End', state.pointsB.length],
           ['Total Jarak Rute (km)', Number(totalKm.toFixed(3))],
           ['Rata-rata Jarak Rute (km)', Number(avgKm.toFixed(3))],
           ['Terdekat', `${minR.a.label} → ${minR.b.label} (${minR.distanceKm.toFixed(2)} km)`],
@@ -3284,10 +3461,11 @@
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Rute_Terdekat');
         XLSX.utils.book_append_sheet(wb, wsSum, 'Ringkasan');
-        XLSX.writeFile(wb, `hasil_rute_terdekat_${ts}.xlsx`);
+        XLSX.writeFile(wb, `hasil_rute_terdekat${batchSlug}_${ts}.xlsx`);
         showToast('File Excel (.xlsx) berhasil didownload!');
       } else {
-        downloadCsvRows(aoa, `hasil_rute_terdekat_${ts}.csv`);
+        const batchSlug = state.lastRunSlug || '';
+        downloadCsvRows(aoa, `hasil_rute_terdekat${batchSlug}_${ts}.csv`);
         showToast('SheetJS tidak tersedia, hasil didownload sebagai CSV.');
       }
     }
@@ -3295,7 +3473,8 @@
     function exportCsv() {
       if (!state.results.length) return;
       const ts = new Date().toISOString().slice(0, 10);
-      downloadCsvRows(buildExportAoA(), `hasil_rute_terdekat_${ts}.csv`);
+      const batchSlug = state.lastRunSlug || '';
+      downloadCsvRows(buildExportAoA(), `hasil_rute_terdekat${batchSlug}_${ts}.csv`);
       showToast('File CSV berhasil didownload!');
     }
 
@@ -3312,8 +3491,11 @@
       const modeLbl = MODE_META[state.mode]?.label || state.mode;
       const matchedBIds = new Set(state.results.map((r) => r.b.id));
       const matchedByA = new Map(state.results.map((r) => [r.a.id, r]));
+      const isBatched = state.results.length < state.pointsA.length;
+      const kmlOrigins = isBatched ? state.results.map((r) => r.a) : state.pointsA;
+      const kmlTargets = isBatched ? state.pointsB.filter((b) => matchedBIds.has(b.id)) : state.pointsB;
 
-      const originPlacemarks = state.pointsA.map((a) => {
+      const originPlacemarks = kmlOrigins.map((a) => {
         const m = matchedByA.get(a.id);
         const refLine = a.ref ? `<br/><b>Ref Awal:</b> ${escapeHtml(a.ref)}` : '';
         const matchLine = m
@@ -3328,7 +3510,7 @@
       </Placemark>`;
       }).join('');
 
-      const targetPlacemarks = state.pointsB.map((b) => {
+      const targetPlacemarks = kmlTargets.map((b) => {
         const isMatched = matchedBIds.has(b.id);
         const refLine = b.ref ? `<br/><b>Ref Far End:</b> ${escapeHtml(b.ref)}` : '';
         return `
@@ -3365,7 +3547,8 @@
       </Placemark>`;
       }).join('');
 
-      const docTitle = `RuteKu — ${state.fileName || 'Hasil Rute Terdekat'} (${modeLbl})`;
+      const batchTag = state.lastRunLabel ? ` • ${state.lastRunLabel}` : '';
+      const docTitle = `RuteKu — ${state.fileName || 'Hasil Rute Terdekat'}${batchTag} (${modeLbl})`;
       return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
@@ -3411,10 +3594,10 @@
       <name>Rute Jalan Raya (${state.results.length})</name>${routePlacemarks}
     </Folder>
     <Folder>
-      <name>Titik Awal (${state.pointsA.length})</name>${originPlacemarks}
+      <name>Titik Awal (${kmlOrigins.length})</name>${originPlacemarks}
     </Folder>
     <Folder>
-      <name>Titik Far End (${state.pointsB.length})</name>${targetPlacemarks}
+      <name>Titik Far End (${kmlTargets.length})</name>${targetPlacemarks}
     </Folder>
   </Document>
 </kml>`;
@@ -3425,6 +3608,7 @@
       const kml = buildKmlString();
       const ts = new Date().toISOString().slice(0, 10);
       const base = (state.fileName || 'rute_terdekat').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const batchSlug = state.lastRunSlug || '';
 
       if (typeof JSZip !== 'undefined') {
         try {
@@ -3434,7 +3618,7 @@
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `hasil_${base}_${ts}.kmz`;
+          a.download = `hasil_${base}${batchSlug}_${ts}.kmz`;
           document.body.appendChild(a);
           a.click();
           a.remove();
@@ -3451,7 +3635,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `hasil_${base}_${ts}.kml`;
+      a.download = `hasil_${base}${batchSlug}_${ts}.kml`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -3675,11 +3859,21 @@
       state.invalidRows = [];
       state.results = [];
       state.selectedIdx = null;
+      state.resultPage = 1;
+      state.groupFilter = '__all__';
+      state.batchSize = 0;
+      state.batchIndex = 0;
+      state.lastRunLabel = '';
+      state.lastRunSlug = '';
       state.routeCache.clear();
 
       $('fileInput').value = '';
       $('fileBanner').style.display = 'none';
       $('mappingSection').style.display = 'none';
+      $('batchPanel').style.display = 'none';
+      $('largeBatchWarn').style.display = 'none';
+      $('routeReadyA').textContent = '0';
+      $('estRequests').textContent = '0';
       $('inputTips').style.display = 'flex';
       $('mapDetailCard').classList.remove('show');
       $('progressBox').classList.remove('active');
@@ -3796,6 +3990,30 @@
       });
 
       $('selTopK').addEventListener('change', updateEstimateRequests);
+      $('selGroupFilter').addEventListener('change', (e) => {
+        state.groupFilter = e.target.value;
+        state.batchIndex = 0;
+        populateBatchControls(false);
+      });
+      $('selBatchSize').addEventListener('change', (e) => {
+        state.batchSize = parseInt(e.target.value, 10) || 0;
+        state.batchIndex = 0;
+        populateBatchControls(false);
+      });
+      $('selBatchIndex').addEventListener('change', (e) => {
+        state.batchIndex = parseInt(e.target.value, 10) || 0;
+        populateBatchControls(false);
+      });
+      $('btnPrevBatch').addEventListener('click', () => {
+        if (state.batchIndex > 0) {
+          state.batchIndex--;
+          populateBatchControls(false);
+        }
+      });
+      $('btnNextBatch').addEventListener('click', () => {
+        state.batchIndex++;
+        populateBatchControls(false);
+      });
 
       // Run / Stop Calculation
       $('btnCalculate').addEventListener('click', runCalculation);
