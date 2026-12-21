@@ -1598,8 +1598,23 @@
                   </div>
                 </div>
               </div>
+              <div id="autoBatchWrap" style="display:none; flex-direction:column; gap:6px; padding-top:7px; border-top:1px dashed var(--border);">
+                <label class="checkbox-row" style="font-weight:700; color:var(--ink); font-size:11.5px;">
+                  <input type="checkbox" id="chkAutoContinue" checked />
+                  Otomatis lanjut semua batch (1 klik)
+                </label>
+                <div class="field">
+                  <label for="selAutoSave" style="font-size:11px; color:var(--ink-muted);">Auto-simpan tiap batch selesai</label>
+                  <select id="selAutoSave">
+                    <option value="csv" selected>CSV (ringan &amp; disarankan)</option>
+                    <option value="xlsx">Excel (.xlsx)</option>
+                    <option value="kmz">KMZ (Google Earth)</option>
+                    <option value="none">Jangan auto-download (gabung di layar)</option>
+                  </select>
+                </div>
+              </div>
               <div id="batchHelpText" style="font-size:11px; color:var(--ink-muted); line-height:1.35;">
-                Semua kandidat Far End tetap dicek dengan aturan yang sama. Export hasil per batch lalu klik <b>›</b>.
+                Semua kandidat Far End tetap dicek dengan aturan yang sama.
               </div>
             </div>
 
@@ -1686,6 +1701,11 @@
                   <option value="dist_desc">Terjauh</option>
                   <option value="time_asc">Tercepat</option>
                 </select>
+              </div>
+
+              <div id="nextBatchBar" style="display:none; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:var(--radius-sm); background:var(--primary-soft); border:1px solid var(--primary-border); font-size:11.5px;">
+                <span id="nextBatchBarText" style="color:var(--primary); font-weight:600; min-width:0;"></span>
+                <button type="button" id="btnRunNextBatch" class="btn btn-primary btn-sm" style="flex-shrink:0;">Lanjut ›</button>
               </div>
 
               <div id="resultList" class="result-list"></div>
@@ -2713,16 +2733,42 @@
         ? `Batch ${info.batchIndex + 1}/${info.totalBatches}`
         : `${info.points.length.toLocaleString('id-ID')} titik`;
 
+      const autoWrap = $('autoBatchWrap');
+      if (autoWrap) {
+        autoWrap.style.display = info.totalBatches > 1 ? 'flex' : 'none';
+      }
+      if ($('selAutoSave')) {
+        $('selAutoSave').disabled = !$('chkAutoContinue').checked;
+      }
+
       const helpEl = $('batchHelpText');
       if (helpEl) {
         if (info.totalBatches > 1) {
-          helpEl.innerHTML = `Memproses titik <b>${info.startNum.toLocaleString('id-ID')}–${info.endNum.toLocaleString('id-ID')}</b> dari ${info.filteredTotal.toLocaleString('id-ID')} titik Awal (semua ${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End tetap dicek). Export hasil lalu klik <b>›</b>.`;
+          const autoOn = $('chkAutoContinue').checked;
+          helpEl.innerHTML = autoOn
+            ? `Mode <b>1 klik otomatis</b> aktif: setelah Batch ${info.batchIndex + 1} selesai, jeda 2 dtk lalu otomatis lanjut ke batch berikutnya hingga selesai (${info.totalBatches} batch).`
+            : `Memproses titik <b>${info.startNum.toLocaleString('id-ID')}–${info.endNum.toLocaleString('id-ID')}</b> dari ${info.filteredTotal.toLocaleString('id-ID')} titik Awal (semua ${state.pointsB.length.toLocaleString('id-ID')} Far End tetap dicek).`;
         } else {
           helpEl.innerHTML = `Semua <b>${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End</b> tetap dicek dengan aturan yang sama.`;
         }
       }
 
+      syncNextBatchBar();
       updateEstimateRequests();
+    }
+
+    function syncNextBatchBar() {
+      const bar = $('nextBatchBar');
+      if (!bar) return;
+      const info = getActiveBatchInfo();
+      const hasNext = state.results.length > 0 && info.totalBatches > 1 && info.batchIndex + 1 < info.totalBatches;
+      if (hasNext) {
+        bar.style.display = 'flex';
+        $('nextBatchBarText').textContent = `Sisa ${info.totalBatches - (info.batchIndex + 1)} batch lagi (lanjut ke #${info.batchIndex + 2}/${info.totalBatches})`;
+        $('btnRunNextBatch').textContent = `Jalankan Batch #${info.batchIndex + 2} ›`;
+      } else {
+        bar.style.display = 'none';
+      }
     }
 
     function updateEstimateRequests() {
@@ -3021,9 +3067,8 @@
     ===================================================================== */
     async function runCalculation() {
       if (state.isRunning) return;
-      const batch = getActiveBatchInfo();
-      const targetPointsA = batch.points;
-      if (!targetPointsA.length || !state.pointsB.length) {
+      const initialBatch = getActiveBatchInfo();
+      if (!initialBatch.points.length || !state.pointsB.length) {
         showToast('Pastikan ada titik valid di Kolom A dan Kolom B.');
         return;
       }
@@ -3031,126 +3076,192 @@
       const topK = parseInt($('selTopK').value, 10) || 5;
       const metric = $('selMetric').value; // 'distance' | 'duration'
       const mode = state.mode;
-      const skipWinnerGeom = targetPointsA.length > 500; // avoid huge RAM usage on very big datasets
+      const autoContinue = initialBatch.totalBatches > 1 && $('chkAutoContinue').checked;
+      const autoSaveFmt = autoContinue ? $('selAutoSave').value : 'none';
+      const totalBatches = initialBatch.totalBatches;
+      const startBatchIdx = initialBatch.batchIndex;
+      const endBatchIdx = autoContinue ? totalBatches - 1 : startBatchIdx;
 
       state.isRunning = true;
       state.stopRequested = false;
       state.results = [];
       state.selectedIdx = null;
       state.resultPage = 1;
-      state.lastRunLabel = batch.label;
-      state.lastRunSlug = batch.slug;
 
       $('btnCalculate').style.display = 'none';
       $('btnStop').style.display = 'inline-flex';
       $('progressBox').classList.add('active');
       $('progressFill').style.width = '0%';
       $('progressPct').textContent = '0%';
-      $('progressLabel').textContent = `Menghitung ${targetPointsA.length} titik (${batch.label})...`;
 
       let fallbackCount = 0;
       let skippedAllCount = 0;
-      const totalReqs = targetPointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
-      let doneReqs = 0;
-      let lastUiTick = 0;
+      let completedBatches = 0;
+      let savedBatches = 0;
+      let lastBatchResults = [];
 
       try {
-        for (let i = 0; i < targetPointsA.length; i++) {
-          if (state.stopRequested) {
-            showToast(`Proses dihentikan pada ${i}/${targetPointsA.length} titik.`);
-            break;
-          }
+        for (let bIdx = startBatchIdx; bIdx <= endBatchIdx; bIdx++) {
+          if (state.stopRequested) break;
 
-          const a = targetPointsA[i];
-          // Enforce Ref Awal ≠ Ref Far End (e.g., Kolom A ≠ Kolom E)
-          const eligibleB = state.excludeSameRef && a.refNorm
-            ? state.pointsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm))
-            : state.pointsB;
-          const excludedCount = state.pointsB.length - eligibleB.length;
+          state.batchIndex = bIdx;
+          populateBatchControls(false);
+          const batch = getActiveBatchInfo();
+          const targetPointsA = batch.points;
+          if (!targetPointsA.length) continue;
 
-          if (!eligibleB.length) {
-            skippedAllCount++;
-            continue;
-          }
+          const skipWinnerGeom = targetPointsA.length > 500 || (autoContinue && autoSaveFmt === 'csv');
+          const batchResults = [];
+          state.lastRunLabel = batch.label;
+          state.lastRunSlug = batch.slug;
 
-          // Pre-filter by Haversine distance
-          const candidates = eligibleB
-            .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
-            .sort((x, y) => x.straightKm - y.straightKm)
-            .slice(0, Math.min(topK, eligibleB.length));
+          const totalReqs = targetPointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
+          let doneReqs = 0;
+          let lastUiTick = 0;
 
-          let best = null;
-          for (let c = 0; c < candidates.length; c++) {
-            if (state.stopRequested) break;
-            const cand = candidates[c];
-            // During screening, skip geometry for OSRM (overview=false) and discard losing Valhalla shapes
-            const needGeomNow = !skipWinnerGeom && mode.includes('valhalla');
-            const r = await getRoadRoute(a, cand.b, mode, needGeomNow);
-            doneReqs++;
+          const bPrefix = totalBatches > 1 ? `Batch ${bIdx + 1}/${totalBatches} • ` : '';
+          $('progressFill').style.width = '0%';
+          $('progressPct').textContent = '0%';
+          $('progressLabel').textContent = `${bPrefix}Menghitung ${targetPointsA.length} titik...`;
 
-            const now = Date.now();
-            if (now - lastUiTick > 80 || doneReqs === totalReqs) {
-              lastUiTick = now;
-              const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
-              $('progressFill').style.width = `${reqPct}%`;
-              $('progressPct').textContent = `${reqPct}%`;
-              $('progressLabel').textContent = `Titik ${i + 1} / ${targetPointsA.length} (${doneReqs}/${totalReqs} rute)`;
-              $('progressSub').textContent = `${a.label} → uji ${cand.b.label}...`;
+          for (let i = 0; i < targetPointsA.length; i++) {
+            if (state.stopRequested) {
+              showToast(`Proses dihentikan pada ${bPrefix}${i}/${targetPointsA.length} titik.`);
+              break;
             }
 
-            const score = metric === 'duration' ? r.durationMin : r.distanceKm;
-            const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
+            const a = targetPointsA[i];
+            // Enforce Ref Awal ≠ Ref Far End (e.g., Kolom A ≠ Kolom E)
+            const eligibleB = state.excludeSameRef && a.refNorm
+              ? state.pointsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm))
+              : state.pointsB;
+            const excludedCount = state.pointsB.length - eligibleB.length;
 
-            if (score < bestScore) {
-              best = {
-                a,
-                b: cand.b,
-                distanceKm: r.distanceKm,
-                durationMin: r.durationMin,
-                straightKm: cand.straightKm,
-                geometry: r.geometry, // kept only for current winner (null for OSRM until winner fetched)
-                engine: r.engine,
-                isFallback: r.isFallback,
-                modeLabel: MODE_META[mode].label,
-                testedCount: candidates.length,
-                excludedCount,
-                gmapsUrl: buildGmapsUrl(a, cand.b, mode),
-              };
+            if (!eligibleB.length) {
+              skippedAllCount++;
+              continue;
             }
-            // Polite small pause for public demo servers
-            await sleep(mode.includes('valhalla') ? 220 : 120);
+
+            // Pre-filter by Haversine distance
+            const candidates = eligibleB
+              .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
+              .sort((x, y) => x.straightKm - y.straightKm)
+              .slice(0, Math.min(topK, eligibleB.length));
+
+            let best = null;
+            for (let c = 0; c < candidates.length; c++) {
+              if (state.stopRequested) break;
+              const cand = candidates[c];
+              // During screening, skip geometry for OSRM (overview=false) and discard losing Valhalla shapes
+              const needGeomNow = !skipWinnerGeom && mode.includes('valhalla');
+              const r = await getRoadRoute(a, cand.b, mode, needGeomNow);
+              doneReqs++;
+
+              const now = Date.now();
+              if (now - lastUiTick > 80 || doneReqs === totalReqs) {
+                lastUiTick = now;
+                const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
+                $('progressFill').style.width = `${reqPct}%`;
+                $('progressPct').textContent = `${reqPct}%`;
+                $('progressLabel').textContent = `${bPrefix}Titik ${i + 1}/${targetPointsA.length} (${doneReqs}/${totalReqs})`;
+                $('progressSub').textContent = `${a.label} → uji ${cand.b.label}...`;
+              }
+
+              const score = metric === 'duration' ? r.durationMin : r.distanceKm;
+              const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
+
+              if (score < bestScore) {
+                best = {
+                  a,
+                  b: cand.b,
+                  distanceKm: r.distanceKm,
+                  durationMin: r.durationMin,
+                  straightKm: cand.straightKm,
+                  geometry: r.geometry, // kept only for current winner (null for OSRM until winner fetched)
+                  engine: r.engine,
+                  isFallback: r.isFallback,
+                  modeLabel: MODE_META[mode].label,
+                  testedCount: candidates.length,
+                  excludedCount,
+                  gmapsUrl: buildGmapsUrl(a, cand.b, mode),
+                };
+              }
+              // Polite small pause for public demo servers
+              await sleep(mode.includes('valhalla') ? 220 : 120);
+            }
+
+            if (best) {
+              // Fetch simplified geometry ONLY for the winning route (skipped on >500 pts or auto-CSV to save RAM)
+              if (!best.geometry && !skipWinnerGeom && !state.stopRequested) {
+                const wr = await getRoadRoute(best.a, best.b, mode, true);
+                best.geometry = wr.geometry || [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
+              } else if (!best.geometry) {
+                best.geometry = [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
+              }
+              if (best.isFallback) fallbackCount++;
+              batchResults.push(best);
+            }
           }
 
-          if (best) {
-            // Fetch simplified geometry ONLY for the winning route (and skip on > 500 points to save RAM)
-            if (!best.geometry && !skipWinnerGeom && !state.stopRequested) {
-              const wr = await getRoadRoute(best.a, best.b, mode, true);
-              best.geometry = wr.geometry || [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
-            } else if (!best.geometry) {
-              best.geometry = [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
+          if (batchResults.length > 0) {
+            if (autoSaveFmt !== 'none') {
+              // Keep state.results scoped strictly to current batch so RAM stays flat across many batches
+              state.results = batchResults;
+              lastBatchResults = batchResults;
+              if (!state.stopRequested) {
+                if (autoSaveFmt === 'csv') exportCsv(true);
+                else if (autoSaveFmt === 'xlsx') exportExcel(true);
+                else if (autoSaveFmt === 'kmz') await exportKmz(true);
+                savedBatches++;
+                showToast(`Batch ${bIdx + 1}/${totalBatches} selesai & didownload (${autoSaveFmt.toUpperCase()})!`, 2600);
+              }
+            } else {
+              // Accumulate in memory when auto-download is disabled
+              state.results.push(...batchResults);
+              lastBatchResults = state.results;
             }
-            if (best.isFallback) fallbackCount++;
-            state.results.push(best);
+            completedBatches++;
+          }
+
+          // Cancelable 2-second cooldown pause between automatic batches so CPU & API stay cool
+          if (autoContinue && bIdx < endBatchIdx && !state.stopRequested) {
+            for (let tick = 8; tick > 0; tick--) {
+              if (state.stopRequested) break;
+              const secs = Math.ceil(tick / 4);
+              $('progressLabel').textContent = `Batch ${bIdx + 1}/${totalBatches} selesai`;
+              $('progressSub').textContent = `${autoSaveFmt !== 'none' ? 'File sudah tersimpan. ' : ''}Lanjut otomatis ke Batch ${bIdx + 2} dalam ${secs} dtk... (klik Hentikan untuk stop)`;
+              await sleep(250);
+            }
           }
         }
       } catch (err) {
         console.error('Calculation error:', err);
         showToast(`Gagal menghitung rute: ${err?.message || 'error tak terduga'}`, 4500);
       } finally {
+        if (!state.results.length && lastBatchResults.length) state.results = lastBatchResults;
         state.isRunning = false;
         $('btnCalculate').style.display = 'inline-flex';
         $('btnStop').style.display = 'none';
         $('progressSub').textContent = state.stopRequested ? 'Dihentikan oleh pengguna.' : 'Selesai menghitung semua rute!';
+        populateBatchControls(false);
         renderResultsUI();
         renderMapPointsAndRoutes(false);
+        syncNextBatchBar();
       }
 
       updateTabStates();
       if (state.results.length > 0) {
         selectResult(0, true);
         switchTab('results');
-        if (batch.totalBatches > 1 && batch.batchIndex + 1 < batch.totalBatches && !state.stopRequested) {
-          showToast(`Batch ${batch.batchIndex + 1}/${batch.totalBatches} selesai! Export dulu, lalu pilih Batch ${batch.batchIndex + 2} di Tab 2.`, 4800);
+        if (autoContinue && !state.stopRequested) {
+          showToast(
+            autoSaveFmt !== 'none'
+              ? `Semua ${completedBatches} batch selesai & otomatis didownload (${savedBatches} file ${autoSaveFmt.toUpperCase()})!`
+              : `Semua ${completedBatches} batch selesai! Total ${state.results.length} rute siap diexport.`,
+            5000
+          );
+        } else if (totalBatches > 1 && state.batchIndex + 1 < totalBatches && !state.stopRequested) {
+          showToast(`Batch ${state.batchIndex + 1}/${totalBatches} selesai! Klik "Jalankan Batch #${state.batchIndex + 2} ›" di Tab Hasil.`, 4800);
         } else if (skippedAllCount > 0) {
           showToast(`Selesai! (${skippedAllCount} titik dilewati karena semua Ref sama.)`, 4200);
         } else if (fallbackCount > 0) {
@@ -3415,7 +3526,8 @@
       URL.revokeObjectURL(url);
     }
 
-    function exportExcel() {
+    function exportExcel(silent = false) {
+      const isSilent = silent === true;
       if (!state.results.length) return;
       const aoa = buildExportAoA();
       const ts = new Date().toISOString().slice(0, 10);
@@ -3462,20 +3574,21 @@
         XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Rute_Terdekat');
         XLSX.utils.book_append_sheet(wb, wsSum, 'Ringkasan');
         XLSX.writeFile(wb, `hasil_rute_terdekat${batchSlug}_${ts}.xlsx`);
-        showToast('File Excel (.xlsx) berhasil didownload!');
+        if (!isSilent) showToast('File Excel (.xlsx) berhasil didownload!');
       } else {
         const batchSlug = state.lastRunSlug || '';
         downloadCsvRows(aoa, `hasil_rute_terdekat${batchSlug}_${ts}.csv`);
-        showToast('SheetJS tidak tersedia, hasil didownload sebagai CSV.');
+        if (!isSilent) showToast('SheetJS tidak tersedia, hasil didownload sebagai CSV.');
       }
     }
 
-    function exportCsv() {
+    function exportCsv(silent = false) {
+      const isSilent = silent === true;
       if (!state.results.length) return;
       const ts = new Date().toISOString().slice(0, 10);
       const batchSlug = state.lastRunSlug || '';
       downloadCsvRows(buildExportAoA(), `hasil_rute_terdekat${batchSlug}_${ts}.csv`);
-      showToast('File CSV berhasil didownload!');
+      if (!isSilent) showToast('File CSV berhasil didownload!');
     }
 
     function escapeXml(str) {
@@ -3603,7 +3716,8 @@
 </kml>`;
     }
 
-    async function exportKmz() {
+    async function exportKmz(silent = false) {
+      const isSilent = silent === true;
       if (!state.results.length) return;
       const kml = buildKmlString();
       const ts = new Date().toISOString().slice(0, 10);
@@ -3623,7 +3737,7 @@
           a.click();
           a.remove();
           URL.revokeObjectURL(url);
-          showToast('File KMZ untuk Google Earth berhasil didownload!');
+          if (!isSilent) showToast('File KMZ untuk Google Earth berhasil didownload!');
           return;
         } catch (err) {
           console.error('KMZ zip failed:', err);
@@ -3640,7 +3754,7 @@
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast('JSZip tidak tersedia — didownload sebagai .kml (bisa dibuka langsung di Google Earth).', 4000);
+      if (!isSilent) showToast('JSZip tidak tersedia — didownload sebagai .kml (bisa dibuka langsung di Google Earth).', 4000);
     }
 
     /* =====================================================================
@@ -3871,6 +3985,8 @@
       $('fileBanner').style.display = 'none';
       $('mappingSection').style.display = 'none';
       $('batchPanel').style.display = 'none';
+      $('autoBatchWrap').style.display = 'none';
+      $('nextBatchBar').style.display = 'none';
       $('largeBatchWarn').style.display = 'none';
       $('routeReadyA').textContent = '0';
       $('estRequests').textContent = '0';
@@ -4013,6 +4129,19 @@
       $('btnNextBatch').addEventListener('click', () => {
         state.batchIndex++;
         populateBatchControls(false);
+      });
+      $('chkAutoContinue').addEventListener('change', () => {
+        populateBatchControls(false);
+      });
+      $('btnRunNextBatch').addEventListener('click', () => {
+        if (state.isRunning) return;
+        const info = getActiveBatchInfo();
+        if (info.batchIndex + 1 < info.totalBatches) {
+          state.batchIndex = info.batchIndex + 1;
+          populateBatchControls(false);
+          switchTab('route');
+          runCalculation();
+        }
       });
 
       // Run / Stop Calculation
