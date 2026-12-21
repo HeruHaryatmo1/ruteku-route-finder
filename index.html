@@ -1536,20 +1536,18 @@
               </div>
             </div>
 
-            <div id="modeNote" class="info-note">
-              <strong>Info Engine:</strong> OSRM menggunakan data OpenStreetMap untuk rute jalan raya mobil. Jika koneksi internet/API sedang sibuk, sistem otomatis mencoba ulang dan menandai statusnya.
-            </div>
-
-            <div class="divider"></div>
-
-            <div class="stats-row">
-              <div class="stat-box">
-                <div class="stat-box-label"><span class="dot dot-a"></span> Titik A Siap</div>
-                <div class="stat-box-val" id="routeReadyA">0</div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; gap:8px;">
+                <button type="button" id="btnCalculate" class="btn btn-primary btn-lg" disabled>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+                  Hitung Rute Terdekat
+                </button>
+                <button type="button" id="btnStop" class="btn btn-danger" style="display:none; flex-shrink:0;">
+                  Hentikan
+                </button>
               </div>
-              <div class="stat-box">
-                <div class="stat-box-label"><span class="dot dot-b"></span> Estimasi Request API</div>
-                <div class="stat-box-val" id="estRequests">0</div>
+              <div id="calcHint" style="font-size:11.5px; color:var(--ink-muted); text-align:center;">
+                Upload file atau klik <b>Data Contoh</b> di Tab 1 terlebih dahulu.
               </div>
             </div>
 
@@ -1564,14 +1562,19 @@
               <div style="font-size:11.5px; color:var(--ink-muted);" id="progressSub">Memulai...</div>
             </div>
 
-            <div style="display:flex; gap:8px;">
-              <button type="button" id="btnCalculate" class="btn btn-primary btn-lg" disabled>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
-                Hitung Rute Terdekat
-              </button>
-              <button type="button" id="btnStop" class="btn btn-danger" style="display:none; flex-shrink:0;">
-                Hentikan
-              </button>
+            <div class="stats-row">
+              <div class="stat-box">
+                <div class="stat-box-label"><span class="dot dot-a"></span> Titik A Siap</div>
+                <div class="stat-box-val" id="routeReadyA">0</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-box-label"><span class="dot dot-b"></span> Estimasi Request API</div>
+                <div class="stat-box-val" id="estRequests">0</div>
+              </div>
+            </div>
+
+            <div id="modeNote" class="info-note">
+              <strong>Info Engine:</strong> OSRM menggunakan data OpenStreetMap untuk rute jalan raya mobil. Jika koneksi internet/API sedang sibuk, sistem otomatis mencoba ulang dan menandai statusnya.
             </div>
 
             <div class="info-note">
@@ -1889,6 +1892,26 @@
       let v1 = NaN;
       let v2 = NaN;
 
+      // 0) Google Earth DMS format e.g. 6°12'31.4"S 106°49'37.7"E
+      const dmsMatches = [...text.matchAll(/(\d+(?:\.\d+)?)\s*[°º]\s*(\d+(?:\.\d+)?)?\s*['′]?\s*(\d+(?:\.\d+)?)?\s*["″]?\s*([NSEW])/gi)];
+      if (dmsMatches.length >= 2) {
+        const toDec = (m) => {
+          const deg = parseFloat(m[1]) || 0;
+          const min = parseFloat(m[2]) || 0;
+          const sec = parseFloat(m[3]) || 0;
+          const dir = m[4].toUpperCase();
+          let val = deg + min / 60 + sec / 3600;
+          if (dir === 'S' || dir === 'W') val = -val;
+          return { val, dir };
+        };
+        const a = toDec(dmsMatches[0]);
+        const b = toDec(dmsMatches[1]);
+        if ((a.dir === 'E' || a.dir === 'W') && (b.dir === 'N' || b.dir === 'S')) {
+          return { lat: b.val, lng: a.val, swapped: true };
+        }
+        return { lat: a.val, lng: b.val, swapped: false };
+      }
+
       // 1) Google Maps URL pattern @lat,lng or q=lat,lng
       const gmAt = text.match(/@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
       const gmQ = text.match(/[?&](?:q|ll|query|destination)=(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i);
@@ -1906,15 +1929,15 @@
           v2 = parseSingleNumber(parts[1]);
         }
       } else {
-        // Extract numeric tokens (supports "-6.2088, 106.8456", "-6.2088 106.8456", "lat: -6.20, lng: 106.84")
-        const matches = text.match(/[-+]?\d+(?:\.\d+)?/g);
-        if (matches && matches.length >= 2) {
-          // Special check for decimal comma with space separator like "-6,2088 106,8456"
-          const decComma = text.match(/^([-+]?\d+,\d+)\s+([-+]?\d+,\d+)$/);
-          if (decComma) {
-            v1 = parseSingleNumber(decComma[1]);
-            v2 = parseSingleNumber(decComma[2]);
-          } else {
+        // Special check for decimal comma with comma or space separator like "-6,2088, 106,8456" or "-6,2088 106,8456"
+        const decComma = text.match(/^\s*([-+]?\d+,\d+)\s*[,;\s]\s*([-+]?\d+,\d+)\s*$/);
+        if (decComma) {
+          v1 = parseSingleNumber(decComma[1]);
+          v2 = parseSingleNumber(decComma[2]);
+        } else {
+          // Extract numeric tokens (supports "-6.2088, 106.8456", "-6.2088 106.8456", "lat: -6.20, lng: 106.84")
+          const matches = text.match(/[-+]?\d+(?:\.\d+)?/g);
+          if (matches && matches.length >= 2) {
             v1 = parseFloat(matches[0]);
             v2 = parseFloat(matches[1]);
           }
@@ -2273,7 +2296,18 @@
           .join('');
       }
 
-      $('btnCalculate').disabled = !(ptsA.length > 0 && ptsB.length > 0);
+      const ready = ptsA.length > 0 && ptsB.length > 0;
+      $('btnCalculate').disabled = !ready;
+      const hintEl = $('calcHint');
+      if (hintEl) {
+        if (ready) {
+          hintEl.style.color = 'var(--target)';
+          hintEl.innerHTML = `Siap menghitung <b>${ptsA.length} titik A</b> ke kandidat <b>${ptsB.length} titik B</b>.`;
+        } else {
+          hintEl.style.color = 'var(--ink-muted)';
+          hintEl.innerHTML = `Butuh minimal 1 titik valid di A &amp; B (sekarang: <b>${ptsA.length} A</b>, <b>${ptsB.length} B</b>). Cek pemetaan kolom di Tab 1.`;
+        }
+      }
       renderMapPointsAndRoutes(true);
       updateTabStates();
     }
@@ -2517,68 +2551,75 @@
       $('progressLabel').textContent = `Menghitung ${state.pointsA.length} titik A...`;
 
       let fallbackCount = 0;
+      const totalReqs = state.pointsA.length * Math.min(topK, state.pointsB.length);
+      let doneReqs = 0;
 
-      for (let i = 0; i < state.pointsA.length; i++) {
-        if (state.stopRequested) {
-          showToast(`Proses dihentikan pada ${i}/${state.pointsA.length} titik.`);
-          break;
-        }
-
-        const a = state.pointsA[i];
-        // Pre-filter by Haversine distance
-        const candidates = state.pointsB
-          .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
-          .sort((x, y) => x.straightKm - y.straightKm)
-          .slice(0, Math.min(topK, state.pointsB.length));
-
-        $('progressSub').textContent = `Titik ${a.label} → menguji ${candidates.length} kandidat B terdekat...`;
-
-        let best = null;
-        for (let c = 0; c < candidates.length; c++) {
-          if (state.stopRequested) break;
-          const cand = candidates[c];
-          const r = await getRoadRoute(a, cand.b, mode);
-
-          const score = metric === 'duration' ? r.durationMin : r.distanceKm;
-          const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
-
-          if (score < bestScore) {
-            best = {
-              a,
-              b: cand.b,
-              distanceKm: r.distanceKm,
-              durationMin: r.durationMin,
-              straightKm: cand.straightKm,
-              geometry: r.geometry,
-              engine: r.engine,
-              isFallback: r.isFallback,
-              modeLabel: MODE_META[mode].label,
-              testedCount: candidates.length,
-              gmapsUrl: buildGmapsUrl(a, cand.b, mode),
-            };
+      try {
+        for (let i = 0; i < state.pointsA.length; i++) {
+          if (state.stopRequested) {
+            showToast(`Proses dihentikan pada ${i}/${state.pointsA.length} titik.`);
+            break;
           }
-          // Polite small pause for public demo servers
-          await sleep(mode.includes('valhalla') ? 220 : 120);
+
+          const a = state.pointsA[i];
+          // Pre-filter by Haversine distance
+          const candidates = state.pointsB
+            .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
+            .sort((x, y) => x.straightKm - y.straightKm)
+            .slice(0, Math.min(topK, state.pointsB.length));
+
+          let best = null;
+          for (let c = 0; c < candidates.length; c++) {
+            if (state.stopRequested) break;
+            const cand = candidates[c];
+            $('progressSub').textContent = `${a.label} → uji ${cand.b.label} (${doneReqs + 1}/${totalReqs})...`;
+            const r = await getRoadRoute(a, cand.b, mode);
+            doneReqs++;
+
+            const reqPct = Math.round((doneReqs / Math.max(1, totalReqs)) * 100);
+            $('progressFill').style.width = `${reqPct}%`;
+            $('progressPct').textContent = `${reqPct}%`;
+            $('progressLabel').textContent = `Titik ${i + 1} / ${state.pointsA.length} (${doneReqs}/${totalReqs} rute)`;
+
+            const score = metric === 'duration' ? r.durationMin : r.distanceKm;
+            const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
+
+            if (score < bestScore) {
+              best = {
+                a,
+                b: cand.b,
+                distanceKm: r.distanceKm,
+                durationMin: r.durationMin,
+                straightKm: cand.straightKm,
+                geometry: r.geometry,
+                engine: r.engine,
+                isFallback: r.isFallback,
+                modeLabel: MODE_META[mode].label,
+                testedCount: candidates.length,
+                gmapsUrl: buildGmapsUrl(a, cand.b, mode),
+              };
+            }
+            // Polite small pause for public demo servers
+            await sleep(mode.includes('valhalla') ? 220 : 120);
+          }
+
+          if (best) {
+            if (best.isFallback) fallbackCount++;
+            state.results.push(best);
+          }
+
+          renderResultsUI();
+          renderMapPointsAndRoutes(false);
         }
-
-        if (best) {
-          if (best.isFallback) fallbackCount++;
-          state.results.push(best);
-        }
-
-        const pct = Math.round(((i + 1) / state.pointsA.length) * 100);
-        $('progressFill').style.width = `${pct}%`;
-        $('progressPct').textContent = `${pct}%`;
-        $('progressLabel').textContent = `Selesai ${i + 1} / ${state.pointsA.length} titik A`;
-
-        renderResultsUI();
-        renderMapPointsAndRoutes(false);
+      } catch (err) {
+        console.error('Calculation error:', err);
+        showToast(`Gagal menghitung rute: ${err?.message || 'error tak terduga'}`, 4500);
+      } finally {
+        state.isRunning = false;
+        $('btnCalculate').style.display = 'inline-flex';
+        $('btnStop').style.display = 'none';
+        $('progressSub').textContent = state.stopRequested ? 'Dihentikan oleh pengguna.' : 'Selesai menghitung semua rute!';
       }
-
-      state.isRunning = false;
-      $('btnCalculate').style.display = 'inline-flex';
-      $('btnStop').style.display = 'none';
-      $('progressSub').textContent = state.stopRequested ? 'Dihentikan oleh pengguna.' : 'Selesai menghitung semua rute!';
 
       updateTabStates();
       if (state.results.length > 0) {
@@ -3007,6 +3048,11 @@
       $('mapDetailCard').classList.remove('show');
       $('progressBox').classList.remove('active');
       $('btnCalculate').disabled = true;
+      const hintEl = $('calcHint');
+      if (hintEl) {
+        hintEl.style.color = 'var(--ink-muted)';
+        hintEl.innerHTML = 'Upload file atau klik <b>Data Contoh</b> di Tab 1 terlebih dahulu.';
+      }
 
       renderResultsUI();
       renderMapPointsAndRoutes(false);
