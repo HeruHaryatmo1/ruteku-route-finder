@@ -1606,6 +1606,8 @@
               </div>
             </div>
 
+            <div id="largeBatchWarn" class="info-note warn" style="display:none; font-size:11.5px; line-height:1.45;"></div>
+
             <div id="modeNote" class="info-note">
               <strong>Info Engine:</strong> OSRM menggunakan data OpenStreetMap untuk rute jalan raya mobil. Jika koneksi internet/API sedang sibuk, sistem otomatis mencoba ulang dan menandai statusnya.
             </div>
@@ -1651,6 +1653,11 @@
               </div>
 
               <div id="resultList" class="result-list"></div>
+              <div id="resultPager" style="display:none; align-items:center; justify-content:space-between; gap:8px; padding-top:4px; font-size:12px; color:var(--ink-muted);">
+                <button type="button" id="btnPrevPage" class="btn btn-sm">‹ Prev</button>
+                <span id="pagerInfo" class="mono">Hal 1 / 1</span>
+                <button type="button" id="btnNextPage" class="btn btn-sm">Next ›</button>
+              </div>
             </div>
           </section>
         </div>
@@ -1785,6 +1792,8 @@
       mode: 'car_osrm',   // 'car_osrm' | 'motorcycle_valhalla' | 'car_notoll_valhalla' | 'foot_osrm'
       results: [],        // { a, b, distanceKm, durationMin, straightKm, geometry, engine, status, isFallback, gmapsUrl, testedCount, excludedCount }
       selectedIdx: null,
+      resultPage: 1,
+      resultPageSize: 100,
       showAllRoutes: true,
       isRunning: false,
       stopRequested: false,
@@ -2569,8 +2578,18 @@
     }
 
     function updateEstimateRequests() {
-      const k = Math.min(parseInt($('selTopK').value, 10) || 5, state.pointsB.length);
-      $('estRequests').textContent = state.pointsA.length * k;
+      const k = Math.min(parseInt($('selTopK').value, 10) || 5, Math.max(0, state.pointsB.length));
+      const est = state.pointsA.length * k;
+      $('estRequests').textContent = est.toLocaleString('id-ID');
+      const warn = $('largeBatchWarn');
+      if (warn) {
+        if (est > 500) {
+          warn.style.display = 'block';
+          warn.innerHTML = `<b>Dataset besar (~${est.toLocaleString('id-ID')} request):</b> Agar ringan &amp; tidak kena batas server publik, pastikan <b>Gabungkan titik duplikat</b> aktif di Tab 1, pilih <b>Top 3</b>, atau proses bertahap per 200–300 baris. Klik <b>Hentikan</b> kapan saja untuk langsung export hasil sementara.`;
+        } else {
+          warn.style.display = 'none';
+        }
+      }
     }
 
     function updateTabStates() {
@@ -2708,14 +2727,17 @@
       }
     }
 
-    async function routeOSRM(a, b, profile = 'driving') {
-      const url = `https://router.project-osrm.org/route/v1/${profile}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`;
+    async function routeOSRM(a, b, profile = 'driving', includeGeometry = false) {
+      const overview = includeGeometry ? 'simplified' : 'false';
+      const url = `https://router.project-osrm.org/route/v1/${profile}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=${overview}&geometries=geojson`;
       const resp = await fetchWithTimeout(url, {}, 14000);
       if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
       const data = await resp.json();
       if (data.code !== 'Ok' || !data.routes?.length) throw new Error('OSRM no route');
       const r = data.routes[0];
-      const latlngs = r.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+      const latlngs = (includeGeometry && r.geometry?.coordinates)
+        ? r.geometry.coordinates.map(([lon, lat]) => [lat, lon])
+        : null;
       return {
         distanceKm: r.distance / 1000,
         durationMin: r.duration / 60,
@@ -2725,7 +2747,7 @@
       };
     }
 
-    async function routeValhalla(a, b, costing = 'motorcycle', avoidTolls = true) {
+    async function routeValhalla(a, b, costing = 'motorcycle', avoidTolls = true, includeGeometry = true) {
       const body = {
         locations: [
           { lat: a.lat, lon: a.lng },
@@ -2756,15 +2778,18 @@
       return {
         distanceKm: summary.length,
         durationMin: summary.time / 60,
-        geometry: decodePolyline6(leg.shape),
+        geometry: includeGeometry && leg.shape ? decodePolyline6(leg.shape) : null,
         engine: costing === 'motorcycle' ? 'Valhalla Motor' : 'Valhalla Non-Tol',
         isFallback: false,
       };
     }
 
-    async function getRoadRoute(a, b, mode) {
+    async function getRoadRoute(a, b, mode, includeGeometry = false) {
       const key = `${mode}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
-      if (state.routeCache.has(key)) return state.routeCache.get(key);
+      // Compact cache holds ONLY numeric metrics (never large geometry arrays) to save RAM on big datasets
+      if (!includeGeometry && state.routeCache.has(key)) {
+        return { ...state.routeCache.get(key), geometry: null };
+      }
 
       let result = null;
       const straightKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
@@ -2773,13 +2798,13 @@
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           if (mode === 'car_osrm') {
-            result = await routeOSRM(a, b, 'driving');
+            result = await routeOSRM(a, b, 'driving', includeGeometry);
           } else if (mode === 'foot_osrm') {
-            result = await routeOSRM(a, b, 'foot');
+            result = await routeOSRM(a, b, 'foot', includeGeometry);
           } else if (mode === 'motorcycle_valhalla') {
-            result = await routeValhalla(a, b, 'motorcycle', true);
+            result = await routeValhalla(a, b, 'motorcycle', true, includeGeometry);
           } else if (mode === 'car_notoll_valhalla') {
-            result = await routeValhalla(a, b, 'auto', true);
+            result = await routeValhalla(a, b, 'auto', true, includeGeometry);
           }
           if (result) break;
         } catch (err) {
@@ -2790,7 +2815,7 @@
       // Fallback to OSRM driving if Valhalla failed
       if (!result && (mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla')) {
         try {
-          const fb = await routeOSRM(a, b, 'driving');
+          const fb = await routeOSRM(a, b, 'driving', includeGeometry);
           result = {
             ...fb,
             engine: 'OSRM (Fallback Mobil)',
@@ -2804,13 +2829,21 @@
         result = {
           distanceKm: straightKm,
           durationMin: (straightKm / 30) * 60,
-          geometry: [[a.lat, a.lng], [b.lat, b.lng]],
+          geometry: includeGeometry ? [[a.lat, a.lng], [b.lat, b.lng]] : null,
           engine: 'Garis Lurus (API Gagal)',
           isFallback: true,
         };
       }
 
-      state.routeCache.set(key, result);
+      // Guard cache size against unbounded growth on huge spreadsheets
+      if (state.routeCache.size < 25000) {
+        state.routeCache.set(key, {
+          distanceKm: result.distanceKm,
+          durationMin: result.durationMin,
+          engine: result.engine,
+          isFallback: result.isFallback,
+        });
+      }
       return result;
     }
 
@@ -2827,11 +2860,13 @@
       const topK = parseInt($('selTopK').value, 10) || 5;
       const metric = $('selMetric').value; // 'distance' | 'duration'
       const mode = state.mode;
+      const skipWinnerGeom = state.pointsA.length > 500; // avoid huge RAM usage on very big datasets
 
       state.isRunning = true;
       state.stopRequested = false;
       state.results = [];
       state.selectedIdx = null;
+      state.resultPage = 1;
 
       $('btnCalculate').style.display = 'none';
       $('btnStop').style.display = 'inline-flex';
@@ -2844,6 +2879,7 @@
       let skippedAllCount = 0;
       const totalReqs = state.pointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
       let doneReqs = 0;
+      let lastUiTick = 0;
 
       try {
         for (let i = 0; i < state.pointsA.length; i++) {
@@ -2874,14 +2910,20 @@
           for (let c = 0; c < candidates.length; c++) {
             if (state.stopRequested) break;
             const cand = candidates[c];
-            $('progressSub').textContent = `${a.label} → uji ${cand.b.label} (${doneReqs + 1}/${totalReqs})...`;
-            const r = await getRoadRoute(a, cand.b, mode);
+            // During screening, skip geometry for OSRM (overview=false) and discard losing Valhalla shapes
+            const needGeomNow = !skipWinnerGeom && mode.includes('valhalla');
+            const r = await getRoadRoute(a, cand.b, mode, needGeomNow);
             doneReqs++;
 
-            const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
-            $('progressFill').style.width = `${reqPct}%`;
-            $('progressPct').textContent = `${reqPct}%`;
-            $('progressLabel').textContent = `Titik ${i + 1} / ${state.pointsA.length} (${doneReqs}/${totalReqs} rute)`;
+            const now = Date.now();
+            if (now - lastUiTick > 80 || doneReqs === totalReqs) {
+              lastUiTick = now;
+              const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
+              $('progressFill').style.width = `${reqPct}%`;
+              $('progressPct').textContent = `${reqPct}%`;
+              $('progressLabel').textContent = `Titik ${i + 1} / ${state.pointsA.length} (${doneReqs}/${totalReqs} rute)`;
+              $('progressSub').textContent = `${a.label} → uji ${cand.b.label}...`;
+            }
 
             const score = metric === 'duration' ? r.durationMin : r.distanceKm;
             const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
@@ -2893,7 +2935,7 @@
                 distanceKm: r.distanceKm,
                 durationMin: r.durationMin,
                 straightKm: cand.straightKm,
-                geometry: r.geometry,
+                geometry: r.geometry, // kept only for current winner (null for OSRM until winner fetched)
                 engine: r.engine,
                 isFallback: r.isFallback,
                 modeLabel: MODE_META[mode].label,
@@ -2907,12 +2949,16 @@
           }
 
           if (best) {
+            // Fetch simplified geometry ONLY for the winning route (and skip on > 500 points to save RAM)
+            if (!best.geometry && !skipWinnerGeom && !state.stopRequested) {
+              const wr = await getRoadRoute(best.a, best.b, mode, true);
+              best.geometry = wr.geometry || [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
+            } else if (!best.geometry) {
+              best.geometry = [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
+            }
             if (best.isFallback) fallbackCount++;
             state.results.push(best);
           }
-
-          renderResultsUI();
-          renderMapPointsAndRoutes(false);
         }
       } catch (err) {
         console.error('Calculation error:', err);
@@ -2922,6 +2968,8 @@
         $('btnCalculate').style.display = 'inline-flex';
         $('btnStop').style.display = 'none';
         $('progressSub').textContent = state.stopRequested ? 'Dihentikan oleh pengguna.' : 'Selesai menghitung semua rute!';
+        renderResultsUI();
+        renderMapPointsAndRoutes(false);
       }
 
       updateTabStates();
@@ -2970,24 +3018,48 @@
       const hasRes = state.results.length > 0;
       $('resultsEmpty').style.display = hasRes ? 'none' : 'flex';
       $('resultsContent').style.display = hasRes ? 'flex' : 'none';
-      if (!hasRes) return;
+      if (!hasRes) {
+        const pager = $('resultPager');
+        if (pager) pager.style.display = 'none';
+        return;
+      }
 
       const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
       const avgKm = totalKm / state.results.length;
-      $('sumCount').textContent = state.results.length;
+      $('sumCount').textContent = state.results.length.toLocaleString('id-ID');
       $('sumAvg').textContent = `${avgKm.toFixed(2)} km`;
       $('sumTotal').textContent = `${totalKm.toFixed(1)} km`;
 
       const ranks = computeNearestRanks(state.results);
       const list = getFilteredSortedResults();
       const container = $('resultList');
+      const pager = $('resultPager');
 
       if (!list.length) {
         container.innerHTML = '<div class="info-note" style="text-align:center;">Tidak ada hasil yang cocok dengan pencarian.</div>';
+        if (pager) pager.style.display = 'none';
         return;
       }
 
-      container.innerHTML = list
+      const pageSize = state.resultPageSize || 100;
+      const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+      if (state.resultPage > totalPages) state.resultPage = totalPages;
+      if (state.resultPage < 1) state.resultPage = 1;
+      const start = (state.resultPage - 1) * pageSize;
+      const pageItems = list.slice(start, start + pageSize);
+
+      if (pager) {
+        if (totalPages > 1) {
+          pager.style.display = 'flex';
+          $('pagerInfo').textContent = `Hal ${state.resultPage}/${totalPages} (${list.length.toLocaleString('id-ID')} baris)`;
+          $('btnPrevPage').disabled = state.resultPage <= 1;
+          $('btnNextPage').disabled = state.resultPage >= totalPages;
+        } else {
+          pager.style.display = 'none';
+        }
+      }
+
+      container.innerHTML = pageItems
         .map(({ r, origIdx }) => {
           const isSel = origIdx === state.selectedIdx;
           const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
@@ -3405,6 +3477,7 @@
         center: [-6.2088, 106.8456], // Jakarta default
         zoom: 12,
         zoomControl: false,
+        preferCanvas: true,
       });
       L.control.zoom({ position: 'topright' }).addTo(map);
 
@@ -3462,10 +3535,14 @@
       routeActive.clearLayers();
 
       const matchedBIds = new Set(state.results.map((r) => r.b.id));
+      const matchedByAId = new Map();
+      state.results.forEach((r, idx) => matchedByAId.set(r.a.id, { r, idx }));
       const allCoords = [];
+      const heavyMode = state.pointsA.length > 150 || state.pointsB.length > 150;
+      const maxDrawMarkers = 2500;
 
-      // Draw background routes
-      if (state.showAllRoutes) {
+      // Draw background routes (cap at 200 to keep map responsive on large batches)
+      if (state.showAllRoutes && state.results.length <= 200) {
         state.results.forEach((r, idx) => {
           if (idx === state.selectedIdx) return;
           if (!r.geometry?.length) return;
@@ -3503,13 +3580,27 @@
       }
 
       // Markers B
+      const stepB = state.pointsB.length > maxDrawMarkers ? Math.ceil(state.pointsB.length / maxDrawMarkers) : 1;
       state.pointsB.forEach((b, idx) => {
         const isMatched = matchedBIds.has(b.id);
         const isActiveB = sel && sel.b.id === b.id;
-        const short = state.pointsB.length <= 99 ? `B${idx + 1}` : 'B';
-        const marker = L.marker([b.lat, b.lng], {
-          icon: makePinIcon(short, `${isMatched ? 'pin-b' : 'pin-b-idle'} ${isActiveB ? 'pin-highlight' : ''}`, isActiveB ? 30 : 24),
-        });
+        if (stepB > 1 && !isActiveB && idx % stepB !== 0) return;
+
+        let marker;
+        if (heavyMode && !isActiveB) {
+          marker = L.circleMarker([b.lat, b.lng], {
+            radius: isMatched ? 5 : 3.5,
+            color: '#ffffff',
+            weight: 1,
+            fillColor: isMatched ? '#059669' : '#64748b',
+            fillOpacity: isMatched ? 0.9 : 0.55,
+          });
+        } else {
+          const short = state.pointsB.length <= 99 ? `B${idx + 1}` : 'B';
+          marker = L.marker([b.lat, b.lng], {
+            icon: makePinIcon(short, `${isMatched ? 'pin-b' : 'pin-b-idle'} ${isActiveB ? 'pin-highlight' : ''}`, isActiveB ? 30 : 24),
+          });
+        }
         marker.bindPopup(`
           <b style="color:var(--target);">Tujuan (B): ${escapeHtml(b.label)}</b><br/>
           <span class="mono">${formatCoord(b.lat, b.lng, 6)}</span><br/>
@@ -3520,13 +3611,28 @@
       });
 
       // Markers A
+      const stepA = state.pointsA.length > maxDrawMarkers ? Math.ceil(state.pointsA.length / maxDrawMarkers) : 1;
       state.pointsA.forEach((a, idx) => {
         const isActiveA = sel && sel.a.id === a.id;
-        const short = state.pointsA.length <= 99 ? `A${idx + 1}` : 'A';
-        const marker = L.marker([a.lat, a.lng], {
-          icon: makePinIcon(short, `pin-a ${isActiveA ? 'pin-highlight' : ''}`, isActiveA ? 30 : 24),
-        });
-        const matched = state.results.find((r) => r.a.id === a.id);
+        if (stepA > 1 && !isActiveA && idx % stepA !== 0) return;
+
+        let marker;
+        if (heavyMode && !isActiveA) {
+          marker = L.circleMarker([a.lat, a.lng], {
+            radius: 4.5,
+            color: '#ffffff',
+            weight: 1,
+            fillColor: '#2563eb',
+            fillOpacity: 0.85,
+          });
+        } else {
+          const short = state.pointsA.length <= 99 ? `A${idx + 1}` : 'A';
+          marker = L.marker([a.lat, a.lng], {
+            icon: makePinIcon(short, `pin-a ${isActiveA ? 'pin-highlight' : ''}`, isActiveA ? 30 : 24),
+          });
+        }
+        const entry = matchedByAId.get(a.id);
+        const matched = entry?.r;
         const matchHtml = matched
           ? `<br/>Terdekat: <b>${escapeHtml(matched.b.label)}</b> (${matched.distanceKm.toFixed(2)} km)`
           : '';
@@ -3534,9 +3640,8 @@
           <b style="color:var(--origin);">Asal (A): ${escapeHtml(a.label)}</b><br/>
           <span class="mono">${formatCoord(a.lat, a.lng, 6)}</span>${matchHtml}
         `);
-        if (matched) {
-          const resIdx = state.results.indexOf(matched);
-          marker.on('click', () => selectResult(resIdx, false));
+        if (entry) {
+          marker.on('click', () => selectResult(entry.idx, false));
         }
         markersA.addLayer(marker);
         allCoords.push([a.lat, a.lng]);
@@ -3698,9 +3803,27 @@
         state.stopRequested = true;
       });
 
-      // Results Filter & Sort
-      $('searchResult').addEventListener('input', renderResultsUI);
-      $('sortResult').addEventListener('change', renderResultsUI);
+      // Results Filter & Sort & Pagination
+      $('searchResult').addEventListener('input', () => {
+        state.resultPage = 1;
+        renderResultsUI();
+      });
+      $('sortResult').addEventListener('change', () => {
+        state.resultPage = 1;
+        renderResultsUI();
+      });
+      $('btnPrevPage').addEventListener('click', () => {
+        if (state.resultPage > 1) {
+          state.resultPage--;
+          renderResultsUI();
+          document.querySelector('.sidebar-body').scrollTop = 0;
+        }
+      });
+      $('btnNextPage').addEventListener('click', () => {
+        state.resultPage++;
+        renderResultsUI();
+        document.querySelector('.sidebar-body').scrollTop = 0;
+      });
 
       // Export
       $('btnExportXlsx').addEventListener('click', exportExcel);
