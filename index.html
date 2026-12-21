@@ -1455,6 +1455,10 @@
                 <div id="refRuleDesc" style="font-size:11px; color:var(--ink-muted); line-height:1.4; display:none;">
                   Jika nilai <b>Ref Awal</b> sama dengan <b>Ref Far End</b>, pasangan tersebut <b>tidak boleh terkonek</b> dan otomatis dilewati.
                 </div>
+                <label class="checkbox-row" style="padding-top:6px; border-top:1px dashed var(--border); font-size:12px;">
+                  <input type="checkbox" id="chkDedupe" checked />
+                  Gabungkan titik duplikat (lebih cepat &amp; rapi)
+                </label>
               </div>
 
               <div class="stats-row">
@@ -1655,7 +1659,10 @@
         <footer class="sidebar-footer">
           <button type="button" id="btnExportXlsx" class="btn btn-primary" style="flex:1;" disabled>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Export Excel (.xlsx)
+            Excel (.xlsx)
+          </button>
+          <button type="button" id="btnExportKmz" class="btn" disabled title="Export sebagai KMZ untuk Google Earth" style="border-color:var(--primary-border); color:var(--primary); background:var(--primary-soft);">
+            KMZ
           </button>
           <button type="button" id="btnExportCsv" class="btn" disabled title="Export sebagai CSV">
             CSV
@@ -1742,6 +1749,12 @@
   <script
     src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"
     onerror="this.onerror=null;loadScriptFallback('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');"
+  ></script>
+
+  <!-- JSZip for Google Earth .kmz packaging (with fallback to .kml if unavailable) -->
+  <script
+    src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"
+    onerror="this.onerror=null;loadScriptFallback('https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js');"
   ></script>
 
   <script>
@@ -2202,42 +2215,73 @@
       $('selRefB').value = '-1';
       $('chkExcludeSameRef').checked = false;
 
-      // Auto-guess split columns if headers include lat/lon
+      // Auto-guess split columns searching left half (Awal) and right half (Far End) separately
+      // so duplicate header names like "Long_B" in Col D & Col H map accurately!
       const lowerHeaders = headerRow.map((h) => String(h || '').toLowerCase());
-      const findIdx = (patterns, fallback) => {
-        const i = lowerHeaders.findIndex((h) => patterns.some((p) => h.includes(p)));
-        return i >= 0 ? String(i) : String(Math.min(fallback, maxCols - 1));
+      const half = Math.floor(maxCols / 2);
+      const findIdxInRange = (patterns, startIdx, endIdx, fallback) => {
+        for (let i = startIdx; i < Math.min(endIdx, lowerHeaders.length); i++) {
+          if (patterns.some((p) => lowerHeaders[i].includes(p))) return String(i);
+        }
+        return String(Math.min(fallback, maxCols - 1));
       };
-      $('selLatA').value = findIdx(['lat_a', 'lat a', 'origin_lat', 'lat'], 0);
-      $('selLngA').value = findIdx(['lng_a', 'lon_a', 'lng a', 'lon a', 'origin_lng', 'lng', 'lon'], 1);
-      $('selLatB').value = findIdx(['lat_b', 'lat b', 'dest_lat', 'target_lat'], maxCols > 3 ? 2 : 0);
-      $('selLngB').value = findIdx(['lng_b', 'lon_b', 'lng b', 'lon b', 'dest_lng', 'target_lng'], maxCols > 3 ? 3 : 1);
 
-      // Auto-detect B & F + A ≠ E layout (maxCols >= 6, Col B & Col F contain coords, Col A & Col E are refs)
+      // Data-based helper checks
       const dataStart = state.hasHeader ? 1 : 0;
       const sampleRows = state.rawRows.slice(dataStart, dataStart + 6);
       const hasCoordInCol = (colIdx) => sampleRows.some((r) => parseCoordPair(r[colIdx]) !== null);
+      const hasNumInCol = (colIdx) => sampleRows.some((r) => Number.isFinite(parseSingleNumber(r[colIdx])));
       const hasTextInCol = (colIdx) => sampleRows.some((r) => {
         const v = String(r[colIdx] ?? '').trim();
         return v !== '' && parseCoordPair(v) === null;
       });
+
+      // 8-col layout: [Ref_A, Label_A, Lat_A, Long_A, Ref_E, Label_F, Lat_B, Long_B]
+      const looksSplitRef8 =
+        maxCols >= 8 &&
+        hasTextInCol(0) && hasTextInCol(1) &&
+        hasNumInCol(2) && hasNumInCol(3) &&
+        hasTextInCol(4) && hasTextInCol(5) &&
+        hasNumInCol(6) && hasNumInCol(7);
+
       const looksBF =
+        !looksSplitRef8 &&
         maxCols >= 6 &&
         hasCoordInCol(1) &&
         hasCoordInCol(5) &&
         (hasTextInCol(0) || hasTextInCol(4) || !hasCoordInCol(0));
 
       const looksSplit =
-        !looksBF &&
-        maxCols >= 4 &&
-        lowerHeaders.some((h) => h.includes('lat')) &&
-        lowerHeaders.some((h) => h.includes('lon') || h.includes('lng'));
+        looksSplitRef8 ||
+        (!looksBF &&
+          maxCols >= 4 &&
+          lowerHeaders.some((h) => h.includes('lat')) &&
+          lowerHeaders.some((h) => h.includes('lon') || h.includes('lng')));
 
-      if (looksBF) {
+      if (looksSplitRef8) {
+        $('selLatA').value = '2';
+        $('selLngA').value = '3';
+        $('selLatB').value = '6';
+        $('selLngB').value = '7';
+        $('selSplitLabelA').value = '1';
+        $('selSplitLabelB').value = '5';
+        $('selRefA').value = '0';
+        $('selRefB').value = '4';
+        $('chkExcludeSameRef').checked = true;
+        setCoordFormat('split', false);
+      } else if (looksBF) {
         setCoordFormat('bf', false);
       } else if (looksSplit) {
+        $('selLatA').value = findIdxInRange(['lat_a', 'lat a', 'origin_lat', 'lat'], 0, half || maxCols, 0);
+        $('selLngA').value = findIdxInRange(['lng_a', 'lon_a', 'long_a', 'origin_lng', 'long', 'lng', 'lon'], 0, half || maxCols, 1);
+        $('selLatB').value = findIdxInRange(['lat_b', 'lat b', 'dest_lat', 'target_lat', 'lat'], half, maxCols, maxCols > 3 ? 2 : 0);
+        $('selLngB').value = findIdxInRange(['lng_b', 'lon_b', 'long_b', 'dest_lng', 'target_lng', 'long', 'lng', 'lon'], half, maxCols, maxCols > 3 ? 3 : 1);
         setCoordFormat('split', false);
       } else {
+        $('selLatA').value = findIdxInRange(['lat'], 0, half || maxCols, 0);
+        $('selLngA').value = findIdxInRange(['long', 'lng', 'lon'], 0, half || maxCols, 1);
+        $('selLatB').value = findIdxInRange(['lat'], half, maxCols, maxCols > 3 ? 2 : 0);
+        $('selLngB').value = findIdxInRange(['long', 'lng', 'lon'], half, maxCols, maxCols > 3 ? 3 : 1);
         setCoordFormat('pair', false);
       }
       syncRefRuleUI();
@@ -2411,23 +2455,47 @@
         }
       }
 
-      state.pointsA = ptsA;
-      state.pointsB = ptsB;
+      let dedupedA = 0;
+      let dedupedB = 0;
+      const shouldDedupe = $('chkDedupe') ? $('chkDedupe').checked : true;
+      const dedupePoints = (arr, prefix) => {
+        const seen = new Set();
+        const out = [];
+        for (const p of arr) {
+          const key = `${p.refNorm}|${String(p.label).trim().toLowerCase()}|${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({ ...p, id: `${prefix}${out.length + 1}`, index: out.length });
+        }
+        return out;
+      };
+
+      let finalA = ptsA;
+      let finalB = ptsB;
+      if (shouldDedupe) {
+        finalA = dedupePoints(ptsA, 'A');
+        finalB = dedupePoints(ptsB, 'B');
+        dedupedA = ptsA.length - finalA.length;
+        dedupedB = ptsB.length - finalB.length;
+      }
+
+      state.pointsA = finalA;
+      state.pointsB = finalB;
       state.invalidRows = invalids;
 
-      $('countA').textContent = ptsA.length;
-      $('countB').textContent = ptsB.length;
-      $('routeReadyA').textContent = ptsA.length;
+      $('countA').textContent = finalA.length;
+      $('countB').textContent = finalB.length;
+      $('routeReadyA').textContent = finalA.length;
       updateEstimateRequests();
 
       // Count blocked matches if exclusion rule is enabled
       let blockedAllCount = 0;
       let pairBlockedCount = 0;
-      if (state.excludeSameRef && ptsA.length && ptsB.length) {
-        ptsA.forEach((a) => {
+      if (state.excludeSameRef && finalA.length && finalB.length) {
+        finalA.forEach((a) => {
           if (!a.refNorm) return;
-          const eligible = ptsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm));
-          pairBlockedCount += (ptsB.length - eligible.length);
+          const eligible = finalB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm));
+          pairBlockedCount += (finalB.length - eligible.length);
           if (eligible.length === 0) blockedAllCount++;
         });
       }
@@ -2435,6 +2503,9 @@
       // Warning banner
       const warnEl = $('parseWarning');
       const msgs = [];
+      if (dedupedA > 0 || dedupedB > 0) {
+        msgs.push(`Duplikat digabung: <b>${dedupedA} Awal</b> &amp; <b>${dedupedB} Far End</b> baris duplikat dilewati → <b>${finalA.length} Awal</b> &amp; <b>${finalB.length} Far End</b> unik.`);
+      }
       if (state.excludeSameRef && pairBlockedCount > 0) {
         msgs.push(`Aturan <b>A ≠ E</b> aktif: <b>${pairBlockedCount}</b> pasangan dengan Ref sama otomatis dikecualikan.`);
       }
@@ -2463,8 +2534,8 @@
 
       const tbody = $('previewBody');
       const previewItems = [
-        ...ptsA.slice(0, 3).map((p) => ({ type: 'Awal', color: 'var(--origin)', ...p })),
-        ...ptsB.slice(0, 3).map((p) => ({ type: 'FE', color: 'var(--target)', ...p })),
+        ...finalA.slice(0, 3).map((p) => ({ type: 'Awal', color: 'var(--origin)', ...p })),
+        ...finalB.slice(0, 3).map((p) => ({ type: 'FE', color: 'var(--target)', ...p })),
       ];
       if (previewItems.length === 0) {
         tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--ink-muted);font-family:var(--font-sans);">Belum ada koordinat valid terdeteksi</td></tr>';
@@ -2480,17 +2551,17 @@
           .join('');
       }
 
-      const ready = ptsA.length > 0 && ptsB.length > 0;
+      const ready = finalA.length > 0 && finalB.length > 0;
       $('btnCalculate').disabled = !ready;
       const hintEl = $('calcHint');
       if (hintEl) {
         if (ready) {
           hintEl.style.color = 'var(--target)';
           const ruleNote = state.excludeSameRef ? ' (filter Ref ≠ aktif)' : '';
-          hintEl.innerHTML = `Siap menghitung <b>${ptsA.length} titik Awal</b> ke <b>${ptsB.length} kandidat Far End</b>${ruleNote}.`;
+          hintEl.innerHTML = `Siap menghitung <b>${finalA.length} titik Awal</b> ke <b>${finalB.length} kandidat Far End</b>${ruleNote}.`;
         } else {
           hintEl.style.color = 'var(--ink-muted)';
-          hintEl.innerHTML = `Butuh minimal 1 titik valid di Awal &amp; Far End (sekarang: <b>${ptsA.length} Awal</b>, <b>${ptsB.length} Far End</b>). Cek pemetaan kolom di Tab 1.`;
+          hintEl.innerHTML = `Butuh minimal 1 titik valid di Awal &amp; Far End (sekarang: <b>${finalA.length} Awal</b>, <b>${finalB.length} Far End</b>). Cek pemetaan kolom di Tab 1.`;
         }
       }
       renderMapPointsAndRoutes(true);
@@ -2517,6 +2588,7 @@
       $('tabSubResults').textContent = hasRes ? `${state.results.length} rute` : 'Belum ada';
 
       $('btnExportXlsx').disabled = !hasRes;
+      $('btnExportKmz').disabled = !hasRes;
       $('btnExportCsv').disabled = !hasRes;
     }
 
@@ -3112,6 +3184,164 @@
       showToast('File CSV berhasil didownload!');
     }
 
+    function escapeXml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    }
+
+    function buildKmlString() {
+      const modeLbl = MODE_META[state.mode]?.label || state.mode;
+      const matchedBIds = new Set(state.results.map((r) => r.b.id));
+      const matchedByA = new Map(state.results.map((r) => [r.a.id, r]));
+
+      const originPlacemarks = state.pointsA.map((a) => {
+        const m = matchedByA.get(a.id);
+        const refLine = a.ref ? `<br/><b>Ref Awal:</b> ${escapeHtml(a.ref)}` : '';
+        const matchLine = m
+          ? `<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`
+          : '';
+        return `
+      <Placemark>
+        <name>${escapeXml(a.label)}</name>
+        <styleUrl>#pinOrigin</styleUrl>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>Titik Awal:</b> ${escapeHtml(a.label)}${refLine}<br/><b>Koordinat:</b> ${a.lat.toFixed(6)}, ${a.lng.toFixed(6)}${matchLine}</div>]]></description>
+        <Point><coordinates>${a.lng.toFixed(6)},${a.lat.toFixed(6)},0</coordinates></Point>
+      </Placemark>`;
+      }).join('');
+
+      const targetPlacemarks = state.pointsB.map((b) => {
+        const isMatched = matchedBIds.has(b.id);
+        const refLine = b.ref ? `<br/><b>Ref Far End:</b> ${escapeHtml(b.ref)}` : '';
+        return `
+      <Placemark>
+        <name>${escapeXml(b.label)}</name>
+        <styleUrl>${isMatched ? '#pinTarget' : '#pinIdle'}</styleUrl>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>Kandidat Far End:</b> ${escapeHtml(b.label)}${refLine}<br/><b>Koordinat:</b> ${b.lat.toFixed(6)}, ${b.lng.toFixed(6)}<br/><b>Status:</b> ${isMatched ? 'Terpilih sebagai titik terdekat' : 'Kandidat'}</div>]]></description>
+        <Point><coordinates>${b.lng.toFixed(6)},${b.lat.toFixed(6)},0</coordinates></Point>
+      </Placemark>`;
+      }).join('');
+
+      const routePlacemarks = state.results.map((r) => {
+        const coords = (r.geometry?.length ? r.geometry : [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]])
+          .map(([lat, lng]) => `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)},0`)
+          .join(' ');
+        const routeName = `${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`;
+        const refRow = (r.a.ref || r.b.ref)
+          ? `<br/><b>Ref:</b> ${escapeHtml(r.a.ref || '-')} → ${escapeHtml(r.b.ref || '-')}`
+          : '';
+        const skipRow = r.excludedCount > 0
+          ? `<br/><b>Kandidat Diskip (Ref=):</b> ${r.excludedCount}`
+          : '';
+        return `
+      <Placemark>
+        <name>${escapeXml(routeName)}</name>
+        <styleUrl>${r.isFallback ? '#routeFallback' : '#routeOk'}</styleUrl>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b>${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
+        <LineString>
+          <tessellate>1</tessellate>
+          <coordinates>${coords}</coordinates>
+        </LineString>
+      </Placemark>`;
+      }).join('');
+
+      const docTitle = `RuteKu — ${state.fileName || 'Hasil Rute Terdekat'} (${modeLbl})`;
+      return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>${escapeXml(docTitle)}</name>
+    <description><![CDATA[Total ${state.results.length} rute terdekat | Moda: ${escapeHtml(modeLbl)}]]></description>
+    <Style id="pinOrigin">
+      <IconStyle>
+        <color>ffeb6325</color>
+        <scale>1.0</scale>
+        <Icon><href>https://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon>
+      </IconStyle>
+      <LabelStyle><scale>0.85</scale></LabelStyle>
+    </Style>
+    <Style id="pinTarget">
+      <IconStyle>
+        <color>ff699605</color>
+        <scale>1.0</scale>
+        <Icon><href>https://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon>
+      </IconStyle>
+      <LabelStyle><scale>0.85</scale></LabelStyle>
+    </Style>
+    <Style id="pinIdle">
+      <IconStyle>
+        <color>ff8b7464</color>
+        <scale>0.8</scale>
+        <Icon><href>https://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon>
+      </IconStyle>
+      <LabelStyle><scale>0.7</scale></LabelStyle>
+    </Style>
+    <Style id="routeOk">
+      <LineStyle>
+        <color>ff6e760f</color>
+        <width>4</width>
+      </LineStyle>
+    </Style>
+    <Style id="routeFallback">
+      <LineStyle>
+        <color>ff0677d9</color>
+        <width>3.5</width>
+      </LineStyle>
+    </Style>
+    <Folder>
+      <name>Rute Jalan Raya (${state.results.length})</name>${routePlacemarks}
+    </Folder>
+    <Folder>
+      <name>Titik Awal (${state.pointsA.length})</name>${originPlacemarks}
+    </Folder>
+    <Folder>
+      <name>Titik Far End (${state.pointsB.length})</name>${targetPlacemarks}
+    </Folder>
+  </Document>
+</kml>`;
+    }
+
+    async function exportKmz() {
+      if (!state.results.length) return;
+      const kml = buildKmlString();
+      const ts = new Date().toISOString().slice(0, 10);
+      const base = (state.fileName || 'rute_terdekat').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+      if (typeof JSZip !== 'undefined') {
+        try {
+          const zip = new JSZip();
+          zip.file('doc.kml', kml);
+          const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `hasil_${base}_${ts}.kmz`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showToast('File KMZ untuk Google Earth berhasil didownload!');
+          return;
+        } catch (err) {
+          console.error('KMZ zip failed:', err);
+        }
+      }
+
+      // Graceful fallback to plain KML (Google Earth opens .kml natively too)
+      const blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hasil_${base}_${ts}.kml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('JSZip tidak tersedia — didownload sebagai .kml (bisa dibuka langsung di Google Earth).', 4000);
+    }
+
     /* =====================================================================
        Leaflet Map Initialization & Rendering
     ===================================================================== */
@@ -3396,6 +3626,7 @@
       $('fmtBFBtn').addEventListener('click', () => setCoordFormat('bf', true));
       $('fmtSplitBtn').addEventListener('click', () => setCoordFormat('split', true));
       $('chkExcludeSameRef').addEventListener('change', extractPoints);
+      $('chkDedupe').addEventListener('change', extractPoints);
 
       ['selColA', 'selColB', 'selLabelA', 'selLabelB', 'selLatA', 'selLngA', 'selLatB', 'selLngB', 'selSplitLabelA', 'selSplitLabelB', 'selRefA', 'selRefB']
         .forEach((id) => $(id).addEventListener('change', extractPoints));
@@ -3428,6 +3659,7 @@
 
       // Export
       $('btnExportXlsx').addEventListener('click', exportExcel);
+      $('btnExportKmz').addEventListener('click', exportKmz);
       $('btnExportCsv').addEventListener('click', exportCsv);
 
       // Map Controls
