@@ -3337,6 +3337,23 @@
 
             if (!eligibleB.length) {
               skippedAllCount++;
+              batchResults.push({
+                a,
+                b: null,
+                noFe: true,
+                remarks: 'No find FE',
+                distanceKm: null,
+                durationMin: null,
+                straightKm: null,
+                geometry: null,
+                engine: '',
+                isFallback: false,
+                modeLabel: MODE_META[mode].label,
+                testedCount: 0,
+                excludedCount,
+                excludedRingCount,
+                gmapsUrl: '',
+              });
               continue;
             }
 
@@ -3372,6 +3389,8 @@
                 best = {
                   a,
                   b: cand.b,
+                  noFe: false,
+                  remarks: 'FE found',
                   distanceKm: r.distanceKm,
                   durationMin: r.durationMin,
                   straightKm: cand.straightKm,
@@ -3462,15 +3481,19 @@
         } else if (totalBatches > 1 && state.batchIndex + 1 < totalBatches && !state.stopRequested) {
           showToast(`Batch ${state.batchIndex + 1}/${totalBatches} selesai! Klik "Jalankan Batch #${state.batchIndex + 2} ›" di Tab Hasil.`, 4800);
         } else if (skippedAllCount > 0) {
-          showToast(`Selesai! (${skippedAllCount} titik dilewati karena semua Ref sama.)`, 4200);
+          showToast(`Selesai! (${skippedAllCount} titik ditandai "No find FE" di report.)`, 4200);
         } else if (fallbackCount > 0) {
           showToast(`Selesai! (${fallbackCount} rute memakai fallback engine.)`, 4000);
         } else {
           showToast(`Selesai! ${state.results.length} rute terdekat ditemukan.`);
         }
       } else if (skippedAllCount > 0) {
-        showToast('Tidak ada rute valid: semua kandidat Far End memiliki Ref sama dengan Ref Awal.', 4500);
+        showToast('Tidak ada rute valid: semua titik ditandai "No find FE".', 4500);
       }
+    }
+
+    function isNoFeResult(r) {
+      return !!(r && (r.noFe || !r.b));
     }
 
     /* =====================================================================
@@ -3484,19 +3507,24 @@
       if (q) {
         arr = arr.filter(({ r }) =>
           r.a.label.toLowerCase().includes(q) ||
-          r.b.label.toLowerCase().includes(q) ||
+          (r.b?.label || '').toLowerCase().includes(q) ||
           (r.a.ring || '').toLowerCase().includes(q) ||
-          (r.b.ring || '').toLowerCase().includes(q) ||
+          (r.b?.ring || '').toLowerCase().includes(q) ||
           (r.a.ref || '').toLowerCase().includes(q) ||
-          (r.b.ref || '').toLowerCase().includes(q) ||
+          (r.b?.ref || '').toLowerCase().includes(q) ||
+          (r.remarks || (isNoFeResult(r) ? 'No find FE' : 'FE found')).toLowerCase().includes(q) ||
           r.a.raw.toLowerCase().includes(q) ||
-          r.b.raw.toLowerCase().includes(q)
+          (r.b?.raw || '').toLowerCase().includes(q)
         );
       }
 
-      if (sortBy === 'dist_asc') arr.sort((x, y) => x.r.distanceKm - y.r.distanceKm);
-      else if (sortBy === 'dist_desc') arr.sort((x, y) => y.r.distanceKm - x.r.distanceKm);
-      else if (sortBy === 'time_asc') arr.sort((x, y) => x.r.durationMin - y.r.durationMin);
+      if (sortBy === 'dist_asc') {
+        arr.sort((x, y) => (isNoFeResult(x.r) ? Infinity : x.r.distanceKm) - (isNoFeResult(y.r) ? Infinity : y.r.distanceKm));
+      } else if (sortBy === 'dist_desc') {
+        arr.sort((x, y) => (isNoFeResult(y.r) ? -Infinity : y.r.distanceKm) - (isNoFeResult(x.r) ? -Infinity : x.r.distanceKm));
+      } else if (sortBy === 'time_asc') {
+        arr.sort((x, y) => (isNoFeResult(x.r) ? Infinity : x.r.durationMin) - (isNoFeResult(y.r) ? Infinity : y.r.durationMin));
+      }
 
       return arr;
     }
@@ -3511,8 +3539,9 @@
         return;
       }
 
-      const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
-      const avgKm = totalKm / state.results.length;
+      const foundRes = state.results.filter((r) => !isNoFeResult(r));
+      const totalKm = foundRes.reduce((s, r) => s + r.distanceKm, 0);
+      const avgKm = foundRes.length ? totalKm / foundRes.length : 0;
       $('sumCount').textContent = state.results.length.toLocaleString('id-ID');
       $('sumAvg').textContent = `${avgKm.toFixed(2)} km`;
       $('sumTotal').textContent = `${totalKm.toFixed(1)} km`;
@@ -3549,13 +3578,9 @@
       container.innerHTML = pageItems
         .map(({ r, origIdx }) => {
           const isSel = origIdx === state.selectedIdx;
-          const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
-          const mins = Math.max(1, Math.round(r.durationMin));
-          const rankNum = ranks[origIdx];
-          const groupLabel = [r.a.ring, r.a.ref].filter(Boolean).join(' / ') || 'semua';
-          const rankBadge = `<span class="pill" style="background:var(--origin-soft);color:var(--origin);" title="Urutan terdekat dalam grup ${escapeHtml(groupLabel)}">#${rankNum}</span>`;
+          const noFe = isNoFeResult(r);
           const ringBadge = r.a.ring
-            ? `<span class="pill" style="background:#eef2ff;color:#3730a3;" title="Ring1: ${escapeHtml(r.a.ring)} = Ring2: ${escapeHtml(r.b.ring || '-')}">Ring: ${escapeHtml(r.a.ring)}</span>`
+            ? `<span class="pill" style="background:#eef2ff;color:#3730a3;" title="Ring1: ${escapeHtml(r.a.ring)}${noFe ? '' : ` = Ring2: ${escapeHtml(r.b.ring || '-')}`}">Ring: ${escapeHtml(r.a.ring)}</span>`
             : '';
           const ringSkipBadge = r.excludedRingCount > 0
             ? `<span class="pill" title="Kandidat Far End beda Ring yang otomatis dilewati">${r.excludedRingCount} beda Ring</span>`
@@ -3563,6 +3588,35 @@
           const skipBadge = r.excludedCount > 0
             ? `<span class="pill" title="Kandidat Far End dengan Ref sama yang otomatis dilewati">${r.excludedCount} diskip (≠)</span>`
             : '';
+          if (noFe) {
+            return `
+              <div class="result-item ${isSel ? 'selected' : ''}" data-idx="${origIdx}">
+                <div class="result-top">
+                  <div class="result-route-names">
+                    <div class="result-from"><span class="dot dot-a"></span> ${escapeHtml(r.a.label)}</div>
+                    <div class="result-to" style="color:var(--ink-muted);">Tidak ada FE sesuai aturan</div>
+                  </div>
+                  <div class="result-badge-dist">
+                    <div class="result-km" style="color:#b45309;">—</div>
+                    <div class="result-min">No find FE</div>
+                  </div>
+                </div>
+                <div class="result-meta">
+                  <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                    <span class="pill pill-warn">No find FE</span>
+                    ${ringBadge}
+                    ${ringSkipBadge}
+                    ${skipBadge}
+                  </span>
+                </div>
+              </div>
+            `;
+          }
+          const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
+          const mins = Math.max(1, Math.round(r.durationMin));
+          const rankNum = ranks[origIdx];
+          const groupLabel = [r.a.ring, r.a.ref].filter(Boolean).join(' / ') || 'semua';
+          const rankBadge = `<span class="pill" style="background:var(--origin-soft);color:var(--origin);" title="Urutan terdekat dalam grup ${escapeHtml(groupLabel)}">#${rankNum}</span>`;
           return `
             <div class="result-item ${isSel ? 'selected' : ''}" data-idx="${origIdx}">
               <div class="result-top">
@@ -3604,8 +3658,11 @@
       renderResultsUI();
       renderMapPointsAndRoutes(false);
 
-      if (!r) {
+      if (!r || isNoFeResult(r)) {
         $('mapDetailCard').classList.remove('show');
+        if (fitMap && r && state.map) {
+          state.map.setView([r.a.lat, r.a.lng], 14);
+        }
         return;
       }
 
@@ -3631,7 +3688,9 @@
     function computeNearestRanks(results) {
       const metric = $('selMetric') ? $('selMetric').value : 'distance';
       const groups = new Map();
+      const ranks = new Array(results.length).fill('');
       results.forEach((r, idx) => {
+        if (isNoFeResult(r)) return;
         const refKey = (r.a.ref || '').trim().toLowerCase() || '__all__';
         const key = (state.requireSameRing && r.a.ringNorm)
           ? `${r.a.ringNorm}||${refKey}`
@@ -3639,7 +3698,6 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push({ r, idx });
       });
-      const ranks = new Array(results.length).fill(1);
       groups.forEach((items) => {
         items.sort((x, y) => {
           const primary = metric === 'duration'
@@ -3669,7 +3727,12 @@
         const ga = (x.r.a.ref || '').trim().toLowerCase();
         const gb = (y.r.a.ref || '').trim().toLowerCase();
         if (ga !== gb) return ga.localeCompare(gb);
-        return x.rank - y.rank || x.i - y.i;
+        const na = isNoFeResult(x.r) ? 1 : 0;
+        const nb = isNoFeResult(y.r) ? 1 : 0;
+        if (na !== nb) return na - nb;
+        const ra = typeof x.rank === 'number' ? x.rank : 999999999;
+        const rb = typeof y.rank === 'number' ? y.rank : 999999999;
+        return ra - rb || x.i - y.i;
       });
 
       const header = [
@@ -3695,33 +3758,65 @@
         'Moda',
         'Engine Routing',
         'Status',
+        'Remarks',
         'Link Google Maps Rute',
       ];
-      const body = indexed.map(({ r, rank }, rowIdx) => [
-        rowIdx + 1,
-        r.a.ring || '',
-        r.a.ref || '',
-        rank,
-        r.a.label,
-        r.a.raw,
-        Number(r.a.lat.toFixed(6)),
-        Number(r.a.lng.toFixed(6)),
-        r.b.ring || '',
-        r.b.ref || '',
-        r.b.label,
-        r.b.raw,
-        Number(r.b.lat.toFixed(6)),
-        Number(r.b.lng.toFixed(6)),
-        Number(r.distanceKm.toFixed(3)),
-        Number(r.straightKm.toFixed(3)),
-        Number(r.durationMin.toFixed(1)),
-        r.excludedRingCount || 0,
-        r.excludedCount || 0,
-        r.modeLabel,
-        r.engine,
-        r.isFallback ? 'Fallback' : 'OK',
-        r.gmapsUrl,
-      ]);
+      const body = indexed.map(({ r, rank }, rowIdx) => {
+        if (isNoFeResult(r)) {
+          return [
+            rowIdx + 1,
+            r.a.ring || '',
+            r.a.ref || '',
+            '',
+            r.a.label,
+            r.a.raw,
+            Number(r.a.lat.toFixed(6)),
+            Number(r.a.lng.toFixed(6)),
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            r.excludedRingCount || 0,
+            r.excludedCount || 0,
+            r.modeLabel,
+            '',
+            'No FE',
+            'No find FE',
+            '',
+          ];
+        }
+        return [
+          rowIdx + 1,
+          r.a.ring || '',
+          r.a.ref || '',
+          rank,
+          r.a.label,
+          r.a.raw,
+          Number(r.a.lat.toFixed(6)),
+          Number(r.a.lng.toFixed(6)),
+          r.b.ring || '',
+          r.b.ref || '',
+          r.b.label,
+          r.b.raw,
+          Number(r.b.lat.toFixed(6)),
+          Number(r.b.lng.toFixed(6)),
+          Number(r.distanceKm.toFixed(3)),
+          Number(r.straightKm.toFixed(3)),
+          Number(r.durationMin.toFixed(1)),
+          r.excludedRingCount || 0,
+          r.excludedCount || 0,
+          r.modeLabel,
+          r.engine,
+          r.isFallback ? 'Fallback' : 'OK',
+          'FE found',
+          r.gmapsUrl,
+        ];
+      });
       return [header, ...body];
     }
 
@@ -3759,13 +3854,21 @@
         ws['!cols'] = [
           { wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
           { wch: 16 }, { wch: 18 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
-          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
+          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 14 }, { wch: 45 },
         ];
 
-        const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
-        const avgKm = totalKm / state.results.length;
-        const maxR = state.results.reduce((m, r) => (r.distanceKm > m.distanceKm ? r : m), state.results[0]);
-        const minR = state.results.reduce((m, r) => (r.distanceKm < m.distanceKm ? r : m), state.results[0]);
+        const foundResults = state.results.filter((r) => !isNoFeResult(r));
+        const noFeCount = state.results.length - foundResults.length;
+        const totalKm = foundResults.reduce((s, r) => s + r.distanceKm, 0);
+        const avgKm = foundResults.length ? totalKm / foundResults.length : 0;
+        let minTxt = '-';
+        let maxTxt = '-';
+        if (foundResults.length) {
+          const maxR = foundResults.reduce((m, r) => (r.distanceKm > m.distanceKm ? r : m), foundResults[0]);
+          const minR = foundResults.reduce((m, r) => (r.distanceKm < m.distanceKm ? r : m), foundResults[0]);
+          minTxt = `${minR.a.label} → ${minR.b.label} (${minR.distanceKm.toFixed(2)} km)`;
+          maxTxt = `${maxR.a.label} → ${maxR.b.label} (${maxR.distanceKm.toFixed(2)} km)`;
+        }
         const refACol = parseInt($('selRefA').value, 10);
         const refBCol = parseInt($('selRefB').value, 10);
         const ringACol = parseInt($('selRingA').value, 10);
@@ -3788,12 +3891,14 @@
           ['Aturan 2 (Ring1 = Ring2)', ringRuleText],
           ['Moda Kendaraan', MODE_META[state.mode].label],
           ['Kriteria Pemilihan', $('selMetric').value === 'duration' ? 'Waktu Tempuh Tercepat' : 'Jarak Rute Terpendek'],
-          ['Jumlah Titik Awal Diproses', state.results.length],
+          ['Total Titik Awal Diproses', state.results.length],
+          ['FE found', foundResults.length],
+          ['No find FE', noFeCount],
           ['Total Kandidat Far End', state.pointsB.length],
           ['Total Jarak Rute (km)', Number(totalKm.toFixed(3))],
           ['Rata-rata Jarak Rute (km)', Number(avgKm.toFixed(3))],
-          ['Terdekat', `${minR.a.label} → ${minR.b.label} (${minR.distanceKm.toFixed(2)} km)`],
-          ['Terjauh', `${maxR.a.label} → ${maxR.b.label} (${maxR.distanceKm.toFixed(2)} km)`],
+          ['Terdekat', minTxt],
+          ['Terjauh', maxTxt],
         ];
         const wsSum = XLSX.utils.aoa_to_sheet(summaryAoA);
         wsSum['!cols'] = [{ wch: 28 }, { wch: 42 }];
@@ -3830,7 +3935,8 @@
 
     function buildKmlString() {
       const modeLbl = MODE_META[state.mode]?.label || state.mode;
-      const matchedBIds = new Set(state.results.map((r) => r.b.id));
+      const foundResults = state.results.filter((r) => !isNoFeResult(r));
+      const matchedBIds = new Set(foundResults.map((r) => r.b.id));
       const matchedByA = new Map(state.results.map((r) => [r.a.id, r]));
       const isBatched = state.results.length < state.pointsA.length;
       const kmlOrigins = isBatched ? state.results.map((r) => r.a) : state.pointsA;
@@ -3840,9 +3946,12 @@
         const m = matchedByA.get(a.id);
         const ringLine = a.ring ? `<br/><b>Ring1:</b> ${escapeHtml(a.ring)}` : '';
         const refLine = a.ref ? `<br/><b>Ref Awal:</b> ${escapeHtml(a.ref)}` : '';
-        const matchLine = m
-          ? `<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ring ? ` [${escapeHtml(m.b.ring)}]` : ''}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`
-          : '';
+        let matchLine = '';
+        if (m && !isNoFeResult(m)) {
+          matchLine = `<br/><b>Remarks:</b> FE found<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ring ? ` [${escapeHtml(m.b.ring)}]` : ''}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`;
+        } else if (m && isNoFeResult(m)) {
+          matchLine = `<br/><b>Remarks:</b> No find FE (tidak ada kandidat Far End yang lolos aturan)`;
+        }
         return `
       <Placemark>
         <name>${escapeXml(a.label)}</name>
@@ -3867,6 +3976,7 @@
 
       const ranks = computeNearestRanks(state.results);
       const routePlacemarks = state.results.map((r, idx) => {
+        if (isNoFeResult(r)) return '';
         const coords = (r.geometry?.length ? r.geometry : [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]])
           .map(([lat, lng]) => `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)},0`)
           .join(' ');
@@ -3888,7 +3998,7 @@
       <Placemark>
         <name>${escapeXml(routeName)}</name>
         <styleUrl>${r.isFallback ? '#routeFallback' : '#routeOk'}</styleUrl>
-        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>No Urutan Terdekat:</b> #${rankNum}${ringRow}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRingRow}${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>Remarks:</b> FE found<br/><b>No Urutan Terdekat:</b> #${rankNum}${ringRow}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRingRow}${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
         <LineString>
           <tessellate>1</tessellate>
           <coordinates>${coords}</coordinates>
@@ -3902,7 +4012,7 @@
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
     <name>${escapeXml(docTitle)}</name>
-    <description><![CDATA[Total ${state.results.length} rute terdekat | Moda: ${escapeHtml(modeLbl)}]]></description>
+    <description><![CDATA[FE found: ${foundResults.length} | No find FE: ${state.results.length - foundResults.length} | Moda: ${escapeHtml(modeLbl)}]]></description>
     <Style id="pinOrigin">
       <IconStyle>
         <color>ffeb6325</color>
@@ -3940,7 +4050,7 @@
       </LineStyle>
     </Style>
     <Folder>
-      <name>Rute Jalan Raya (${state.results.length})</name>${routePlacemarks}
+      <name>Rute Jalan Raya (${foundResults.length})</name>${routePlacemarks}
     </Folder>
     <Folder>
       <name>Titik Awal (${kmlOrigins.length})</name>${originPlacemarks}
@@ -4068,7 +4178,7 @@
       routesBg.clearLayers();
       routeActive.clearLayers();
 
-      const matchedBIds = new Set(state.results.map((r) => r.b.id));
+      const matchedBIds = new Set(state.results.filter((r) => !isNoFeResult(r)).map((r) => r.b.id));
       const matchedByAId = new Map();
       state.results.forEach((r, idx) => matchedByAId.set(r.a.id, { r, idx }));
       const allCoords = [];
@@ -4078,7 +4188,7 @@
       // Draw background routes (cap at 200 to keep map responsive on large batches)
       if (state.showAllRoutes && state.results.length <= 200) {
         state.results.forEach((r, idx) => {
-          if (idx === state.selectedIdx) return;
+          if (idx === state.selectedIdx || isNoFeResult(r)) return;
           if (!r.geometry?.length) return;
           const line = L.polyline(r.geometry, {
             color: r.isFallback ? '#d97706' : '#0f766e',
@@ -4117,7 +4227,7 @@
       const stepB = state.pointsB.length > maxDrawMarkers ? Math.ceil(state.pointsB.length / maxDrawMarkers) : 1;
       state.pointsB.forEach((b, idx) => {
         const isMatched = matchedBIds.has(b.id);
-        const isActiveB = sel && sel.b.id === b.id;
+        const isActiveB = sel && sel.b && sel.b.id === b.id;
         if (stepB > 1 && !isActiveB && idx % stepB !== 0) return;
 
         let marker;
@@ -4168,7 +4278,9 @@
         const entry = matchedByAId.get(a.id);
         const matched = entry?.r;
         const matchHtml = matched
-          ? `<br/>Terdekat: <b>${escapeHtml(matched.b.label)}</b> (${matched.distanceKm.toFixed(2)} km)`
+          ? (isNoFeResult(matched)
+            ? `<br/>Remarks: <b>No find FE</b>`
+            : `<br/>Terdekat: <b>${escapeHtml(matched.b.label)}</b> (${matched.distanceKm.toFixed(2)} km)<br/>Remarks: <b>FE found</b>`)
           : '';
         marker.bindPopup(`
           <b style="color:var(--origin);">Asal (A): ${escapeHtml(a.label)}</b><br/>
