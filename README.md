@@ -22,3 +22,9 @@ Aplikasi web interaktif untuk mencari titik terdekat berdasarkan **jarak rute ja
 
 ## Live Demo
 Buka lewat GitHub Pages: https://heruharyatmo1.github.io/ruteku-route-finder/
+
+## Versi Google Colab (Jalur Motor — untuk Data Besar)
+Cocok untuk file besar (**3.000 – 100.000+ baris**) tanpa membebani RAM laptop, lengkap dengan **auto-save & resume**, default **Motor (Valhalla — bebas tol)**, semua aturan sama (`Ref ≠` & `Ring1 = Ring2`), dan output **Excel (`.xlsx`) + CSV + KMZ**:
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/HeruHaryatmo1/ruteku-route-finder/blob/main/RuteKu_Motor_Google_Colab.ipynb)
+
