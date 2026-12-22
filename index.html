@@ -1436,25 +1436,46 @@
                 </div>
               </div>
 
-              <!-- Reference / Exclusion Rule Box (A ≠ E) -->
+              <!-- Reference & Ring Rules Box -->
               <div id="refRuleBox" style="padding:10px 11px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--surface-subtle); display:flex; flex-direction:column; gap:8px;">
                 <label class="checkbox-row" style="font-weight:700; color:var(--ink);">
                   <input type="checkbox" id="chkExcludeSameRef" />
-                  Aturan: Ref Awal ≠ Ref Far End (mis. A ≠ E)
+                  Aturan 1: Ref Awal ≠ Ref Far End (mis. A ≠ E)
                 </label>
                 <div id="refSelects" class="field-grid" style="display:none;">
                   <div class="field">
-                    <label for="selRefA">Ref Awal (mis. Kolom A)</label>
+                    <label for="selRefA">Ref Awal (mis. Subring A)</label>
                     <select id="selRefA"></select>
                   </div>
                   <div class="field">
-                    <label for="selRefB">Ref Far End (mis. Kolom E)</label>
+                    <label for="selRefB">Ref Far End (mis. Subring B)</label>
                     <select id="selRefB"></select>
                   </div>
                 </div>
                 <div id="refRuleDesc" style="font-size:11px; color:var(--ink-muted); line-height:1.4; display:none;">
-                  Jika nilai <b>Ref Awal</b> sama dengan <b>Ref Far End</b>, pasangan tersebut <b>tidak boleh terkonek</b> dan otomatis dilewati.
+                  Jika nilai <b>Ref Awal</b> sama dengan <b>Ref Far End</b>, pasangan tersebut <b>tidak boleh terkonek</b>.
                 </div>
+
+                <div style="border-top:1px dashed var(--border); padding-top:8px; display:flex; flex-direction:column; gap:8px;">
+                  <label class="checkbox-row" style="font-weight:700; color:var(--ink);">
+                    <input type="checkbox" id="chkSameRing" />
+                    Aturan 2: Ring1 = Ring2 (harus 1 Ring)
+                  </label>
+                  <div id="ringSelects" class="field-grid" style="display:none;">
+                    <div class="field">
+                      <label for="selRingA">Kolom Ring1 (Awal)</label>
+                      <select id="selRingA"></select>
+                    </div>
+                    <div class="field">
+                      <label for="selRingB">Kolom Ring2 (Far End)</label>
+                      <select id="selRingB"></select>
+                    </div>
+                  </div>
+                  <div id="ringRuleDesc" style="font-size:11px; color:var(--ink-muted); line-height:1.4; display:none;">
+                    Anggota <b>Ring1</b> hanya boleh mencari rute ke Far End dengan nilai <b>Ring2 yang sama</b> (tidak boleh lintas Ring).
+                  </div>
+                </div>
+
                 <label class="checkbox-row" style="padding-top:6px; border-top:1px dashed var(--border); font-size:12px;">
                   <input type="checkbox" id="chkDedupe" checked />
                   Gabungkan titik duplikat (lebih cepat &amp; rapi)
@@ -1842,7 +1863,8 @@
       hasHeader: true,
       coordFormat: 'pair', // 'pair' | 'bf' | 'split'
       excludeSameRef: false,
-      pointsA: [],        // { id, index, label, ref, refNorm, raw, lat, lng, swapped }
+      requireSameRing: false,
+      pointsA: [],        // { id, index, label, ref, refNorm, ring, ringNorm, raw, lat, lng, swapped }
       pointsB: [],
       invalidRows: [],
       mode: 'car_osrm',   // 'car_osrm' | 'motorcycle_valhalla' | 'car_notoll_valhalla' | 'foot_osrm'
@@ -2219,22 +2241,40 @@
     }
 
     function syncRefRuleUI() {
-      const enabled = $('chkExcludeSameRef').checked;
-      state.excludeSameRef = enabled;
-      $('refSelects').style.display = enabled ? 'grid' : 'none';
-      $('refRuleDesc').style.display = enabled ? 'block' : 'none';
+      const enabledRef = $('chkExcludeSameRef').checked;
+      const enabledRing = $('chkSameRing').checked;
+      state.excludeSameRef = enabledRef;
+      state.requireSameRing = enabledRing;
+
+      $('refSelects').style.display = enabledRef ? 'grid' : 'none';
+      $('refRuleDesc').style.display = enabledRef ? 'block' : 'none';
+      $('ringSelects').style.display = enabledRing ? 'grid' : 'none';
+      $('ringRuleDesc').style.display = enabledRing ? 'block' : 'none';
+
       const badge = $('routeRuleBadge');
       if (badge) {
-        if (enabled) {
+        const lines = [];
+        if (enabledRef) {
           const refACol = parseInt($('selRefA').value, 10);
           const refBCol = parseInt($('selRefB').value, 10);
           if (refACol >= 0 && refBCol >= 0) {
-            badge.style.display = 'block';
-            badge.innerHTML = `<b>Aturan A ≠ E aktif:</b> Kolom <b>${colLetter(refACol)}</b> tidak boleh sama dengan Kolom <b>${colLetter(refBCol)}</b> (otomatis dilewati).`;
+            lines.push(`<b>Aturan 1 (Ref ≠):</b> Kolom <b>${colLetter(refACol)}</b> ≠ Kolom <b>${colLetter(refBCol)}</b> (dilewati jika sama)`);
           } else {
-            badge.style.display = 'block';
-            badge.innerHTML = `<b>Perhatian:</b> Aturan Ref aktif, pilih kolom Ref Awal &amp; Ref Far End di Tab 1.`;
+            lines.push(`<b>Perhatian:</b> Aturan Ref ≠ aktif — pilih kolom Ref Awal &amp; Far End di Tab 1.`);
           }
+        }
+        if (enabledRing) {
+          const ringACol = parseInt($('selRingA').value, 10);
+          const ringBCol = parseInt($('selRingB').value, 10);
+          if (ringACol >= 0 && ringBCol >= 0) {
+            lines.push(`<b>Aturan 2 (Ring =):</b> Kolom <b>${colLetter(ringACol)}</b> = Kolom <b>${colLetter(ringBCol)}</b> (harus 1 Ring)`);
+          } else {
+            lines.push(`<b>Perhatian:</b> Aturan Ring = aktif — pilih kolom Ring1 &amp; Ring2 di Tab 1.`);
+          }
+        }
+        if (lines.length > 0) {
+          badge.style.display = 'block';
+          badge.innerHTML = lines.join('<br/>');
         } else {
           badge.style.display = 'none';
         }
@@ -2260,6 +2300,7 @@
       const opts = makeOptions(false);
       const optsOpt = makeOptions(true);
       const optsRef = makeOptions(true, '— Pilih kolom Ref —');
+      const optsRing = makeOptions(true, '— Pilih kolom Ring —');
 
       $('selColA').innerHTML = opts;
       $('selColB').innerHTML = opts;
@@ -2275,6 +2316,8 @@
 
       $('selRefA').innerHTML = optsRef;
       $('selRefB').innerHTML = optsRef;
+      $('selRingA').innerHTML = optsRing;
+      $('selRingB').innerHTML = optsRing;
 
       // Default Col A & Col B
       $('selColA').value = '0';
@@ -2283,17 +2326,31 @@
       $('selLabelB').value = '-1';
       $('selRefA').value = '-1';
       $('selRefB').value = '-1';
+      $('selRingA').value = '-1';
+      $('selRingB').value = '-1';
       $('chkExcludeSameRef').checked = false;
+      $('chkSameRing').checked = false;
 
       // Auto-guess split columns searching left half (Awal) and right half (Far End) separately
       // so duplicate header names like "Long_B" in Col D & Col H map accurately!
-      const lowerHeaders = headerRow.map((h) => String(h || '').toLowerCase());
+      const lowerHeaders = headerRow.map((h) => String(h || '').trim().toLowerCase());
       const half = Math.floor(maxCols / 2);
-      const findIdxInRange = (patterns, startIdx, endIdx, fallback) => {
+      const findIdxInRange = (patterns, startIdx, endIdx, fallback, excludePatterns = []) => {
         for (let i = startIdx; i < Math.min(endIdx, lowerHeaders.length); i++) {
-          if (patterns.some((p) => lowerHeaders[i].includes(p))) return String(i);
+          const h = lowerHeaders[i];
+          if (excludePatterns.some((ex) => h.includes(ex))) continue;
+          if (patterns.some((p) => h.includes(p))) return String(i);
         }
         return String(Math.min(fallback, maxCols - 1));
+      };
+      const findExactHeader = (patterns, startIdx = 0, endIdx = lowerHeaders.length, excludePatterns = []) => {
+        for (let i = startIdx; i < Math.min(endIdx, lowerHeaders.length); i++) {
+          const h = lowerHeaders[i];
+          if (!h) continue;
+          if (excludePatterns.some((ex) => h.includes(ex))) continue;
+          if (patterns.some((p) => h.includes(p))) return i;
+        }
+        return -1;
       };
 
       // Data-based helper checks
@@ -2306,8 +2363,30 @@
         return v !== '' && parseCoordPair(v) === null;
       });
 
+      // Auto-detect Ring1 & Ring2 headers anywhere (excluding "subring")
+      let ring1Idx = findExactHeader(['ring1', 'ring_1', 'ring 1', 'ring_a', 'ring a'], 0, maxCols, ['subring']);
+      let ring2Idx = findExactHeader(['ring2', 'ring_2', 'ring 2', 'ring_b', 'ring b'], 0, maxCols, ['subring']);
+      if (ring1Idx < 0 && ring2Idx < 0 && half >= 2) {
+        const rL = findExactHeader(['ring'], 0, half, ['subring']);
+        const rR = findExactHeader(['ring'], half, maxCols, ['subring']);
+        if (rL >= 0 && rR >= 0) {
+          ring1Idx = rL;
+          ring2Idx = rR;
+        }
+      }
+
+      // 10-col layout: [Ring1, Subring, TowerID, Lat, Long, Ring2, Subring, TowerID, Lat, Long]
+      const looksSplitRef10 =
+        maxCols >= 10 &&
+        ring1Idx >= 0 && ring2Idx >= 0 &&
+        hasTextInCol(0) && hasTextInCol(1) && hasTextInCol(2) &&
+        hasNumInCol(3) && hasNumInCol(4) &&
+        hasTextInCol(5) && hasTextInCol(6) && hasTextInCol(7) &&
+        hasNumInCol(8) && hasNumInCol(9);
+
       // 8-col layout: [Ref_A, Label_A, Lat_A, Long_A, Ref_E, Label_F, Lat_B, Long_B]
       const looksSplitRef8 =
+        !looksSplitRef10 &&
         maxCols >= 8 &&
         hasTextInCol(0) && hasTextInCol(1) &&
         hasNumInCol(2) && hasNumInCol(3) &&
@@ -2315,6 +2394,7 @@
         hasNumInCol(6) && hasNumInCol(7);
 
       const looksBF =
+        !looksSplitRef10 &&
         !looksSplitRef8 &&
         maxCols >= 6 &&
         hasCoordInCol(1) &&
@@ -2322,13 +2402,30 @@
         (hasTextInCol(0) || hasTextInCol(4) || !hasCoordInCol(0));
 
       const looksSplit =
+        looksSplitRef10 ||
         looksSplitRef8 ||
         (!looksBF &&
           maxCols >= 4 &&
           lowerHeaders.some((h) => h.includes('lat')) &&
           lowerHeaders.some((h) => h.includes('lon') || h.includes('lng')));
 
-      if (looksSplitRef8) {
+      if (looksSplitRef10) {
+        $('selRingA').value = String(ring1Idx);
+        $('selRingB').value = String(ring2Idx);
+        $('chkSameRing').checked = true;
+        $('selRefA').value = String(findExactHeader(['subring'], 0, half, []) >= 0 ? findExactHeader(['subring'], 0, half, []) : 1);
+        $('selRefB').value = String(findExactHeader(['subring'], half, maxCols, []) >= 0 ? findExactHeader(['subring'], half, maxCols, []) : 6);
+        $('chkExcludeSameRef').checked = true;
+        const lblL10 = findExactHeader(['tower', 'router', 'site', 'nama', 'name'], 0, half, ['subring', 'ring']);
+        const lblR10 = findExactHeader(['tower', 'router', 'site', 'nama', 'name'], half, maxCols, ['subring', 'ring']);
+        $('selSplitLabelA').value = String(lblL10 >= 0 ? lblL10 : 2);
+        $('selSplitLabelB').value = String(lblR10 >= 0 ? lblR10 : 7);
+        $('selLatA').value = '3';
+        $('selLngA').value = '4';
+        $('selLatB').value = '8';
+        $('selLngB').value = '9';
+        setCoordFormat('split', false);
+      } else if (looksSplitRef8) {
         $('selLatA').value = '2';
         $('selLngA').value = '3';
         $('selLatB').value = '6';
@@ -2346,6 +2443,17 @@
         $('selLngA').value = findIdxInRange(['lng_a', 'lon_a', 'long_a', 'origin_lng', 'long', 'lng', 'lon'], 0, half || maxCols, 1);
         $('selLatB').value = findIdxInRange(['lat_b', 'lat b', 'dest_lat', 'target_lat', 'lat'], half, maxCols, maxCols > 3 ? 2 : 0);
         $('selLngB').value = findIdxInRange(['lng_b', 'lon_b', 'long_b', 'dest_lng', 'target_lng', 'long', 'lng', 'lon'], half, maxCols, maxCols > 3 ? 3 : 1);
+        const subL = findExactHeader(['subring'], 0, half || maxCols, []);
+        const subR = findExactHeader(['subring'], half, maxCols, []);
+        if (subL >= 0 && subR >= 0) {
+          $('selRefA').value = String(subL);
+          $('selRefB').value = String(subR);
+          $('chkExcludeSameRef').checked = true;
+        }
+        const lblL = findExactHeader(['tower', 'router', 'site', 'nama', 'name'], 0, half || maxCols, ['subring', 'ring']);
+        const lblR = findExactHeader(['tower', 'router', 'site', 'nama', 'name'], half, maxCols, ['subring', 'ring']);
+        if (lblL >= 0) $('selSplitLabelA').value = String(lblL);
+        if (lblR >= 0) $('selSplitLabelB').value = String(lblR);
         setCoordFormat('split', false);
       } else {
         $('selLatA').value = findIdxInRange(['lat'], 0, half || maxCols, 0);
@@ -2354,6 +2462,14 @@
         $('selLngB').value = findIdxInRange(['long', 'lng', 'lon'], half, maxCols, maxCols > 3 ? 3 : 1);
         setCoordFormat('pair', false);
       }
+
+      // Apply Ring1/Ring2 auto-detection even for 8-col/B&F/custom layouts where Ring1 & Ring2 headers appear anywhere!
+      if (!looksSplitRef10 && ring1Idx >= 0 && ring2Idx >= 0) {
+        $('selRingA').value = String(ring1Idx);
+        $('selRingB').value = String(ring2Idx);
+        $('chkSameRing').checked = true;
+      }
+
       syncRefRuleUI();
     }
 
@@ -2393,6 +2509,8 @@
 
       const refACol = parseInt($('selRefA').value, 10);
       const refBCol = parseInt($('selRefB').value, 10);
+      const ringACol = parseInt($('selRingA').value, 10);
+      const ringBCol = parseInt($('selRingB').value, 10);
       const useSplit = state.coordFormat === 'split';
       syncRefRuleUI();
 
@@ -2415,6 +2533,7 @@
             if (p) {
               if (p.swapped) swappedCount++;
               const refA = getRef(row, refACol);
+              const ringA = getRef(row, ringACol);
               const label = lblA >= 0 && String(row[lblA] ?? '').trim() !== ''
                 ? String(row[lblA]).trim()
                 : (refA || `A${ptsA.length + 1}`);
@@ -2425,6 +2544,8 @@
                 label,
                 ref: refA,
                 refNorm: refA.toLowerCase(),
+                ring: ringA,
+                ringNorm: ringA.toLowerCase(),
                 raw: String(rawA).trim(),
                 lat: p.lat,
                 lng: p.lng,
@@ -2441,6 +2562,7 @@
             if (p) {
               if (p.swapped) swappedCount++;
               const refB = getRef(row, refBCol);
+              const ringB = getRef(row, ringBCol);
               const label = lblB >= 0 && String(row[lblB] ?? '').trim() !== ''
                 ? String(row[lblB]).trim()
                 : (refB || `F${ptsB.length + 1}`);
@@ -2451,6 +2573,8 @@
                 label,
                 ref: refB,
                 refNorm: refB.toLowerCase(),
+                ring: ringB,
+                ringNorm: ringB.toLowerCase(),
                 raw: String(rawB).trim(),
                 lat: p.lat,
                 lng: p.lng,
@@ -2477,6 +2601,7 @@
             if (p) {
               if (p.swapped) swappedCount++;
               const refA = getRef(row, refACol);
+              const ringA = getRef(row, ringACol);
               const label = lblA >= 0 && String(row[lblA] ?? '').trim() !== ''
                 ? String(row[lblA]).trim()
                 : (refA || `A${ptsA.length + 1}`);
@@ -2487,6 +2612,8 @@
                 label,
                 ref: refA,
                 refNorm: refA.toLowerCase(),
+                ring: ringA,
+                ringNorm: ringA.toLowerCase(),
                 raw: `${p.lat}, ${p.lng}`,
                 lat: p.lat,
                 lng: p.lng,
@@ -2503,6 +2630,7 @@
             if (p) {
               if (p.swapped) swappedCount++;
               const refB = getRef(row, refBCol);
+              const ringB = getRef(row, ringBCol);
               const label = lblB >= 0 && String(row[lblB] ?? '').trim() !== ''
                 ? String(row[lblB]).trim()
                 : (refB || `B${ptsB.length + 1}`);
@@ -2513,6 +2641,8 @@
                 label,
                 ref: refB,
                 refNorm: refB.toLowerCase(),
+                ring: ringB,
+                ringNorm: ringB.toLowerCase(),
                 raw: `${p.lat}, ${p.lng}`,
                 lat: p.lat,
                 lng: p.lng,
@@ -2532,7 +2662,7 @@
         const seen = new Set();
         const out = [];
         for (const p of arr) {
-          const key = `${p.refNorm}|${String(p.label).trim().toLowerCase()}|${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+          const key = `${p.ringNorm}|${p.refNorm}|${String(p.label).trim().toLowerCase()}|${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
           if (seen.has(key)) continue;
           seen.add(key);
           out.push({ ...p, id: `${prefix}${out.length + 1}`, index: out.length });
@@ -2558,15 +2688,37 @@
       $('routeReadyA').textContent = finalA.length;
       updateEstimateRequests();
 
-      // Count blocked matches if exclusion rule is enabled
+      // O(N) exclusion rule summary across both Ring1 = Ring2 AND Ref A ≠ Ref E
       let blockedAllCount = 0;
-      let pairBlockedCount = 0;
-      if (state.excludeSameRef && finalA.length && finalB.length) {
+      let pairBlockedRef = 0;
+      let pairBlockedRing = 0;
+      if ((state.excludeSameRef || state.requireSameRing) && finalA.length && finalB.length) {
+        const ringCountB = new Map();
+        const refCountB = new Map();
+        const ringRefCountB = new Map();
+        finalB.forEach((b) => {
+          if (b.ringNorm) ringCountB.set(b.ringNorm, (ringCountB.get(b.ringNorm) || 0) + 1);
+          if (b.refNorm) refCountB.set(b.refNorm, (refCountB.get(b.refNorm) || 0) + 1);
+          if (b.ringNorm && b.refNorm) {
+            const k = `${b.ringNorm}||${b.refNorm}`;
+            ringRefCountB.set(k, (ringRefCountB.get(k) || 0) + 1);
+          }
+        });
         finalA.forEach((a) => {
-          if (!a.refNorm) return;
-          const eligible = finalB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm));
-          pairBlockedCount += (finalB.length - eligible.length);
-          if (eligible.length === 0) blockedAllCount++;
+          let pool = finalB.length;
+          if (state.requireSameRing && a.ringNorm) {
+            const sameRing = ringCountB.get(a.ringNorm) || 0;
+            pairBlockedRing += (pool - sameRing);
+            pool = sameRing;
+          }
+          if (state.excludeSameRef && a.refNorm) {
+            const sameRefInPool = state.requireSameRing && a.ringNorm
+              ? (ringRefCountB.get(`${a.ringNorm}||${a.refNorm}`) || 0)
+              : (refCountB.get(a.refNorm) || 0);
+            pairBlockedRef += sameRefInPool;
+            pool -= sameRefInPool;
+          }
+          if (pool <= 0) blockedAllCount++;
         });
       }
 
@@ -2576,11 +2728,14 @@
       if (dedupedA > 0 || dedupedB > 0) {
         msgs.push(`Duplikat digabung: <b>${dedupedA} Awal</b> &amp; <b>${dedupedB} Far End</b> baris duplikat dilewati → <b>${finalA.length} Awal</b> &amp; <b>${finalB.length} Far End</b> unik.`);
       }
-      if (state.excludeSameRef && pairBlockedCount > 0) {
-        msgs.push(`Aturan <b>A ≠ E</b> aktif: <b>${pairBlockedCount}</b> pasangan dengan Ref sama otomatis dikecualikan.`);
+      if (state.requireSameRing && pairBlockedRing > 0) {
+        msgs.push(`Aturan <b>Ring1 = Ring2</b> aktif: <b>${pairBlockedRing.toLocaleString('id-ID')}</b> pasangan beda Ring dikecualikan.`);
+      }
+      if (state.excludeSameRef && pairBlockedRef > 0) {
+        msgs.push(`Aturan <b>Ref ≠</b> aktif: <b>${pairBlockedRef.toLocaleString('id-ID')}</b> pasangan dengan Ref sama otomatis dikecualikan.`);
       }
       if (blockedAllCount > 0) {
-        msgs.push(`<b>${blockedAllCount} titik awal</b> tidak punya kandidat Far End lain (semua Ref sama).`);
+        msgs.push(`<b>${blockedAllCount} titik awal</b> tidak punya kandidat Far End yang lolos aturan.`);
       }
       if (swappedCount > 0) {
         msgs.push(`<b>${swappedCount} titik</b> otomatis ditukar dari format <em>lng, lat</em> menjadi <em>lat, lng</em>.`);
@@ -2597,10 +2752,10 @@
       }
 
       // Preview table (first 3 A + first 3 B)
+      const showRingCol = (ringACol >= 0 || ringBCol >= 0);
       const showRefCol = (refACol >= 0 || refBCol >= 0);
-      $('previewHead').innerHTML = showRefCol
-        ? '<tr><th>Tipe</th><th>Ref</th><th>Lat, Lng</th></tr>'
-        : '<tr><th>Tipe</th><th>Label</th><th>Lat, Lng</th></tr>';
+      const midColLabel = showRingCol && showRefCol ? 'Ring / Ref' : (showRingCol ? 'Ring' : (showRefCol ? 'Ref' : 'Label'));
+      $('previewHead').innerHTML = `<tr><th>Tipe</th><th>${midColLabel}</th><th>Lat, Lng</th></tr>`;
 
       const tbody = $('previewBody');
       const previewItems = [
@@ -2612,11 +2767,20 @@
       } else {
         tbody.innerHTML = previewItems
           .map(
-            (p) => `<tr>
+            (p) => {
+              const midVal = showRingCol && showRefCol
+                ? `${p.ring || '-'} / ${p.ref || '-'}`
+                : showRingCol
+                  ? (p.ring || '-')
+                  : showRefCol
+                    ? (p.ref || '-')
+                    : p.label;
+              return `<tr>
               <td><span style="font-family:var(--font-sans);font-weight:700;color:${p.color};">● ${p.type}</span></td>
-              <td style="font-family:var(--font-sans);">${escapeHtml(showRefCol ? (p.ref || '-') : p.label)}</td>
+              <td style="font-family:var(--font-sans);">${escapeHtml(midVal)}</td>
               <td>${formatCoord(p.lat, p.lng, 5)}</td>
-            </tr>`
+            </tr>`;
+            }
           )
           .join('');
       }
@@ -2783,7 +2947,10 @@
       if (hintEl) {
         if (batchLen > 0 && state.pointsB.length > 0) {
           hintEl.style.color = 'var(--target)';
-          const ruleNote = state.excludeSameRef ? ' • Ref ≠ aktif' : '';
+          const activeRuleParts = [];
+          if (state.requireSameRing) activeRuleParts.push('Ring =');
+          if (state.excludeSameRef) activeRuleParts.push('Ref ≠');
+          const ruleNote = activeRuleParts.length ? ` • ${activeRuleParts.join(' & ')} aktif` : '';
           hintEl.innerHTML = info.totalBatches > 1
             ? `Siap hitung <b>${info.label}</b> (${batchLen} Awal → ${state.pointsB.length.toLocaleString('id-ID')} FE${ruleNote}).`
             : `Siap menghitung <b>${batchLen.toLocaleString('id-ID')} titik Awal</b> ke <b>${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End</b>${ruleNote}.`;
@@ -2890,6 +3057,12 @@
     }
 
     function downloadTemplateExcel() {
+      const ringRows = [
+        ['Ring1', 'Subring_A', 'Tower ID Router A', 'Lat_A', 'Long_A', 'Ring2', 'Subring_B', 'Tower ID Router B', 'Lat_B', 'Long_B'],
+        ['RING-01', '126A', 'TWR-A1', '-6.17539', '106.82715', 'RING-01', '126A', 'TWR-A1', '-6.17539', '106.82715'],
+        ['RING-01', '126A', 'TWR-A2', '-6.22501', '106.80904', 'RING-01', '126B', 'TWR-B1', '-6.20876', '106.84560'],
+        ['RING-02', '201A', 'TWR-C1', '-6.26149', '106.81060', 'RING-02', '201B', 'TWR-D1', '-6.24420', '106.87120'],
+      ];
       const bfRows = [
         ['Kolom_A (Ref Awal)', 'Kolom_B (Koord Awal)', 'Nama_Awal (Opsional)', 'Catatan', 'Kolom_E (Ref Far End)', 'Kolom_F (Koord Far End)'],
         ['SITE-01', '-6.17539, 106.82715', 'Site Monas', '', 'SITE-01', '-6.17539, 106.82715'],
@@ -2906,6 +3079,10 @@
 
       if (typeof XLSX !== 'undefined') {
         const wb = XLSX.utils.book_new();
+        const wsRing = XLSX.utils.aoa_to_sheet(ringRows);
+        wsRing['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 12 }, { wch: 18 }, { wch: 12 }, { wch: 12 }];
+        XLSX.utils.book_append_sheet(wb, wsRing, 'Mode_Ring1_Ring2');
+
         const wsBF = XLSX.utils.aoa_to_sheet(bfRows);
         wsBF['!cols'] = [{ wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 14 }, { wch: 22 }, { wch: 24 }];
         XLSX.utils.book_append_sheet(wb, wsBF, 'Mode_BF_Aturan_AE');
@@ -2915,9 +3092,9 @@
         XLSX.utils.book_append_sheet(wb, wsAB, 'Mode_AB_Sederhana');
 
         XLSX.writeFile(wb, 'template_rute_terdekat.xlsx');
-        showToast('Template Excel (2 sheet: B&F + A&B) berhasil didownload.');
+        showToast('Template Excel (3 sheet: Ring1=Ring2 + B&F + A&B) berhasil didownload.');
       } else {
-        downloadCsvRows(bfRows, 'template_bf_aturan_ae.csv');
+        downloadCsvRows(ringRows, 'template_ring1_ring2.csv');
         showToast('SheetJS tidak tersedia, didownload sebagai template CSV.');
       }
     }
@@ -3124,6 +3301,17 @@
           $('progressPct').textContent = '0%';
           $('progressLabel').textContent = `${bPrefix}Menghitung ${targetPointsA.length} titik...`;
 
+          // Pre-bucket Far End candidates by Ring1/Ring2 once per batch for fast O(R) lookup on large files
+          const pointsBByRing = state.requireSameRing ? new Map() : null;
+          if (pointsBByRing) {
+            for (let j = 0; j < state.pointsB.length; j++) {
+              const b = state.pointsB[j];
+              if (!b.ringNorm) continue;
+              if (!pointsBByRing.has(b.ringNorm)) pointsBByRing.set(b.ringNorm, []);
+              pointsBByRing.get(b.ringNorm).push(b);
+            }
+          }
+
           for (let i = 0; i < targetPointsA.length; i++) {
             if (state.stopRequested) {
               showToast(`Proses dihentikan pada ${bPrefix}${i}/${targetPointsA.length} titik.`);
@@ -3131,11 +3319,21 @@
             }
 
             const a = targetPointsA[i];
-            // Enforce Ref Awal ≠ Ref Far End (e.g., Kolom A ≠ Kolom E)
-            const eligibleB = state.excludeSameRef && a.refNorm
-              ? state.pointsB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm))
-              : state.pointsB;
-            const excludedCount = state.pointsB.length - eligibleB.length;
+            // Rule 2: Ring1 = Ring2 (only candidates inside the exact same Ring may match)
+            let eligibleB = state.pointsB;
+            let excludedRingCount = 0;
+            if (state.requireSameRing && a.ringNorm) {
+              const sameRingList = pointsBByRing.get(a.ringNorm) || [];
+              excludedRingCount = state.pointsB.length - sameRingList.length;
+              eligibleB = sameRingList;
+            }
+            // Rule 1: Ref Awal ≠ Ref Far End (e.g., Subring A ≠ Subring B / Kolom A ≠ Kolom E)
+            let excludedCount = 0;
+            if (state.excludeSameRef && a.refNorm) {
+              const diffRefList = eligibleB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm));
+              excludedCount = eligibleB.length - diffRefList.length;
+              eligibleB = diffRefList;
+            }
 
             if (!eligibleB.length) {
               skippedAllCount++;
@@ -3183,6 +3381,7 @@
                   modeLabel: MODE_META[mode].label,
                   testedCount: candidates.length,
                   excludedCount,
+                  excludedRingCount,
                   gmapsUrl: buildGmapsUrl(a, cand.b, mode),
                 };
               }
@@ -3286,6 +3485,8 @@
         arr = arr.filter(({ r }) =>
           r.a.label.toLowerCase().includes(q) ||
           r.b.label.toLowerCase().includes(q) ||
+          (r.a.ring || '').toLowerCase().includes(q) ||
+          (r.b.ring || '').toLowerCase().includes(q) ||
           (r.a.ref || '').toLowerCase().includes(q) ||
           (r.b.ref || '').toLowerCase().includes(q) ||
           r.a.raw.toLowerCase().includes(q) ||
@@ -3351,7 +3552,14 @@
           const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
           const mins = Math.max(1, Math.round(r.durationMin));
           const rankNum = ranks[origIdx];
-          const rankBadge = `<span class="pill" style="background:var(--origin-soft);color:var(--origin);" title="Urutan terdekat dalam grup ${escapeHtml(r.a.ref || 'semua')}">#${rankNum}</span>`;
+          const groupLabel = [r.a.ring, r.a.ref].filter(Boolean).join(' / ') || 'semua';
+          const rankBadge = `<span class="pill" style="background:var(--origin-soft);color:var(--origin);" title="Urutan terdekat dalam grup ${escapeHtml(groupLabel)}">#${rankNum}</span>`;
+          const ringBadge = r.a.ring
+            ? `<span class="pill" style="background:#eef2ff;color:#3730a3;" title="Ring1: ${escapeHtml(r.a.ring)} = Ring2: ${escapeHtml(r.b.ring || '-')}">Ring: ${escapeHtml(r.a.ring)}</span>`
+            : '';
+          const ringSkipBadge = r.excludedRingCount > 0
+            ? `<span class="pill" title="Kandidat Far End beda Ring yang otomatis dilewati">${r.excludedRingCount} beda Ring</span>`
+            : '';
           const skipBadge = r.excludedCount > 0
             ? `<span class="pill" title="Kandidat Far End dengan Ref sama yang otomatis dilewati">${r.excludedCount} diskip (≠)</span>`
             : '';
@@ -3370,7 +3578,9 @@
               <div class="result-meta">
                 <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
                   ${rankBadge}
+                  ${ringBadge}
                   <span class="${pillCls}">${escapeHtml(r.engine)}</span>
+                  ${ringSkipBadge}
                   ${skipBadge}
                 </span>
                 <a class="result-link" href="${escapeHtml(r.gmapsUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">Google Maps ↗</a>
@@ -3422,7 +3632,10 @@
       const metric = $('selMetric') ? $('selMetric').value : 'distance';
       const groups = new Map();
       results.forEach((r, idx) => {
-        const key = (r.a.ref || '').trim().toLowerCase() || '__all__';
+        const refKey = (r.a.ref || '').trim().toLowerCase() || '__all__';
+        const key = (state.requireSameRing && r.a.ringNorm)
+          ? `${r.a.ringNorm}||${refKey}`
+          : refKey;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push({ r, idx });
       });
@@ -3450,6 +3663,9 @@
       const ranks = computeNearestRanks(state.results);
       const indexed = state.results.map((r, i) => ({ r, i, rank: ranks[i] }));
       indexed.sort((x, y) => {
+        const rga = (x.r.a.ring || '').trim().toLowerCase();
+        const rgb = (y.r.a.ring || '').trim().toLowerCase();
+        if (rga !== rgb) return rga.localeCompare(rgb);
         const ga = (x.r.a.ref || '').trim().toLowerCase();
         const gb = (y.r.a.ref || '').trim().toLowerCase();
         if (ga !== gb) return ga.localeCompare(gb);
@@ -3458,12 +3674,14 @@
 
       const header = [
         'No',
+        'Ring1 (Awal)',
         'Ref Awal (A)',
         'No Urutan Terdekat',
         'Label Awal',
         'Koord Awal',
         'Lat Awal',
         'Lng Awal',
+        'Ring2 (Far End)',
         'Ref Far End (E)',
         'Label Far End Terdekat',
         'Koord Far End',
@@ -3472,6 +3690,7 @@
         'Jarak Rute (km)',
         'Jarak Garis Lurus (km)',
         'Estimasi Waktu (menit)',
+        'Kandidat Diskip (Ring≠)',
         'Kandidat Diskip (Ref=)',
         'Moda',
         'Engine Routing',
@@ -3480,12 +3699,14 @@
       ];
       const body = indexed.map(({ r, rank }, rowIdx) => [
         rowIdx + 1,
+        r.a.ring || '',
         r.a.ref || '',
         rank,
         r.a.label,
         r.a.raw,
         Number(r.a.lat.toFixed(6)),
         Number(r.a.lng.toFixed(6)),
+        r.b.ring || '',
         r.b.ref || '',
         r.b.label,
         r.b.raw,
@@ -3494,6 +3715,7 @@
         Number(r.distanceKm.toFixed(3)),
         Number(r.straightKm.toFixed(3)),
         Number(r.durationMin.toFixed(1)),
+        r.excludedRingCount || 0,
         r.excludedCount || 0,
         r.modeLabel,
         r.engine,
@@ -3535,9 +3757,9 @@
       if (typeof XLSX !== 'undefined') {
         const ws = XLSX.utils.aoa_to_sheet(aoa);
         ws['!cols'] = [
-          { wch: 5 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
-          { wch: 18 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
-          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
+          { wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 16 }, { wch: 18 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+          { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 45 },
         ];
 
         const totalKm = state.results.reduce((s, r) => s + r.distanceKm, 0);
@@ -3546,8 +3768,13 @@
         const minR = state.results.reduce((m, r) => (r.distanceKm < m.distanceKm ? r : m), state.results[0]);
         const refACol = parseInt($('selRefA').value, 10);
         const refBCol = parseInt($('selRefB').value, 10);
+        const ringACol = parseInt($('selRingA').value, 10);
+        const ringBCol = parseInt($('selRingB').value, 10);
         const ruleText = state.excludeSameRef && refACol >= 0 && refBCol >= 0
           ? `Aktif: Kolom ${colLetter(refACol)} ≠ Kolom ${colLetter(refBCol)}`
+          : 'Tidak aktif';
+        const ringRuleText = state.requireSameRing && ringACol >= 0 && ringBCol >= 0
+          ? `Aktif: Kolom ${colLetter(ringACol)} = Kolom ${colLetter(ringBCol)}`
           : 'Tidak aktif';
 
         const batchSlug = state.lastRunSlug || '';
@@ -3557,7 +3784,8 @@
           ['File Sumber', state.fileName || 'Input Manual'],
           ['Batch / Grup', state.lastRunLabel || 'Semua titik'],
           ['Mode Kolom', state.coordFormat === 'bf' ? 'B & F (dengan Ref A ≠ E)' : state.coordFormat === 'split' ? 'Lat & Lng Terpisah' : 'A & B Sederhana'],
-          ['Aturan Pengecualian', ruleText],
+          ['Aturan 1 (Ref ≠)', ruleText],
+          ['Aturan 2 (Ring1 = Ring2)', ringRuleText],
           ['Moda Kendaraan', MODE_META[state.mode].label],
           ['Kriteria Pemilihan', $('selMetric').value === 'duration' ? 'Waktu Tempuh Tercepat' : 'Jarak Rute Terpendek'],
           ['Jumlah Titik Awal Diproses', state.results.length],
@@ -3610,27 +3838,29 @@
 
       const originPlacemarks = kmlOrigins.map((a) => {
         const m = matchedByA.get(a.id);
+        const ringLine = a.ring ? `<br/><b>Ring1:</b> ${escapeHtml(a.ring)}` : '';
         const refLine = a.ref ? `<br/><b>Ref Awal:</b> ${escapeHtml(a.ref)}` : '';
         const matchLine = m
-          ? `<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`
+          ? `<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ring ? ` [${escapeHtml(m.b.ring)}]` : ''}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`
           : '';
         return `
       <Placemark>
         <name>${escapeXml(a.label)}</name>
         <styleUrl>#pinOrigin</styleUrl>
-        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>Titik Awal:</b> ${escapeHtml(a.label)}${refLine}<br/><b>Koordinat:</b> ${a.lat.toFixed(6)}, ${a.lng.toFixed(6)}${matchLine}</div>]]></description>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>Titik Awal:</b> ${escapeHtml(a.label)}${ringLine}${refLine}<br/><b>Koordinat:</b> ${a.lat.toFixed(6)}, ${a.lng.toFixed(6)}${matchLine}</div>]]></description>
         <Point><coordinates>${a.lng.toFixed(6)},${a.lat.toFixed(6)},0</coordinates></Point>
       </Placemark>`;
       }).join('');
 
       const targetPlacemarks = kmlTargets.map((b) => {
         const isMatched = matchedBIds.has(b.id);
+        const ringLine = b.ring ? `<br/><b>Ring2:</b> ${escapeHtml(b.ring)}` : '';
         const refLine = b.ref ? `<br/><b>Ref Far End:</b> ${escapeHtml(b.ref)}` : '';
         return `
       <Placemark>
         <name>${escapeXml(b.label)}</name>
         <styleUrl>${isMatched ? '#pinTarget' : '#pinIdle'}</styleUrl>
-        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>Kandidat Far End:</b> ${escapeHtml(b.label)}${refLine}<br/><b>Koordinat:</b> ${b.lat.toFixed(6)}, ${b.lng.toFixed(6)}<br/><b>Status:</b> ${isMatched ? 'Terpilih sebagai titik terdekat' : 'Kandidat'}</div>]]></description>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>Kandidat Far End:</b> ${escapeHtml(b.label)}${ringLine}${refLine}<br/><b>Koordinat:</b> ${b.lat.toFixed(6)}, ${b.lng.toFixed(6)}<br/><b>Status:</b> ${isMatched ? 'Terpilih sebagai titik terdekat' : 'Kandidat'}</div>]]></description>
         <Point><coordinates>${b.lng.toFixed(6)},${b.lat.toFixed(6)},0</coordinates></Point>
       </Placemark>`;
       }).join('');
@@ -3642,8 +3872,14 @@
           .join(' ');
         const rankNum = ranks[idx];
         const routeName = `#${rankNum} ${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`;
+        const ringRow = (r.a.ring || r.b.ring)
+          ? `<br/><b>Ring:</b> ${escapeHtml(r.a.ring || '-')} → ${escapeHtml(r.b.ring || '-')}`
+          : '';
         const refRow = (r.a.ref || r.b.ref)
           ? `<br/><b>Ref:</b> ${escapeHtml(r.a.ref || '-')} → ${escapeHtml(r.b.ref || '-')}`
+          : '';
+        const skipRingRow = r.excludedRingCount > 0
+          ? `<br/><b>Kandidat Diskip (Ring≠):</b> ${r.excludedRingCount}`
           : '';
         const skipRow = r.excludedCount > 0
           ? `<br/><b>Kandidat Diskip (Ref=):</b> ${r.excludedCount}`
@@ -3652,7 +3888,7 @@
       <Placemark>
         <name>${escapeXml(routeName)}</name>
         <styleUrl>${r.isFallback ? '#routeFallback' : '#routeOk'}</styleUrl>
-        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>No Urutan Terdekat:</b> #${rankNum}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>No Urutan Terdekat:</b> #${rankNum}${ringRow}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRingRow}${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
         <LineString>
           <tessellate>1</tessellate>
           <coordinates>${coords}</coordinates>
@@ -3996,6 +4232,8 @@
       $('btnCalculate').disabled = true;
       state.excludeSameRef = false;
       $('chkExcludeSameRef').checked = false;
+      state.requireSameRing = false;
+      $('chkSameRing').checked = false;
       syncRefRuleUI();
       const hintEl = $('calcHint');
       if (hintEl) {
@@ -4086,9 +4324,10 @@
       $('fmtBFBtn').addEventListener('click', () => setCoordFormat('bf', true));
       $('fmtSplitBtn').addEventListener('click', () => setCoordFormat('split', true));
       $('chkExcludeSameRef').addEventListener('change', extractPoints);
+      $('chkSameRing').addEventListener('change', extractPoints);
       $('chkDedupe').addEventListener('change', extractPoints);
 
-      ['selColA', 'selColB', 'selLabelA', 'selLabelB', 'selLatA', 'selLngA', 'selLatB', 'selLngB', 'selSplitLabelA', 'selSplitLabelB', 'selRefA', 'selRefB']
+      ['selColA', 'selColB', 'selLabelA', 'selLabelB', 'selLatA', 'selLngA', 'selLatB', 'selLngB', 'selSplitLabelA', 'selSplitLabelB', 'selRefA', 'selRefB', 'selRingA', 'selRingB']
         .forEach((id) => $(id).addEventListener('change', extractPoints));
 
       $('btnClearData').addEventListener('click', clearAllData);

@@ -7,7 +7,7 @@ Aplikasi web interaktif untuk mencari titik terdekat berdasarkan **jarak rute ja
 - **Auto-detect cerdas 3 mode kolom:**
   - **Mode `A & B` (Sederhana):** Kolom A = titik asal, Kolom B = kandidat tujuan.
   - **Mode `B & F (A ≠ E)`:** Kolom B = titik awal, Kolom F = titik Far End, dengan aturan **Kolom A ≠ Kolom E**.
-  - **Mode `Lat/Lng Pisah` (termasuk format 8 kolom `Subring | Tower ID | Lat | Long | Subring | Tower ID | Lat | Long`):** otomatis mendeteksi duplikat header (seperti `Long_B` di Kolom D & H), menggabungkan baris duplikat, dan mengaktifkan aturan `Ref Awal ≠ Ref Far End`.
+  - **Mode `Lat/Lng Pisah` (termasuk format 8 kolom `Subring | Tower ID | Lat | Long | Subring | Tower ID | Lat | Long` & format 10 kolom `Ring1 | Subring | Tower ID | Lat | Long | Ring2 | Subring | Tower ID | Lat | Long`):** otomatis mendeteksi duplikat header (seperti `Long_B` di Kolom D & H), menggabungkan baris duplikat, mengaktifkan **Aturan 1 (`Ref Awal ≠ Ref Far End`)**, dan otomatis mengaktifkan **Aturan 2 (`Ring1 = Ring2`)** bila kolom `Ring1` & `Ring2` tersedia (tanpa tertukar dengan `Subring`).
 - Mendukung format 1 sel (`-6.2088, 106.8456`, `-6,2088; 106,8456`, DMS Google Earth `6°12'31.4"S 106°49'37.7"E`, link Google Maps) maupun kolom `Lat` & `Lng` terpisah.
 - Pilihan mode rute jalan raya (gratis, tanpa API key):
   - **Mobil (OSRM)** — jalan raya umum termasuk tol.
