@@ -2939,9 +2939,11 @@
       const info = getActiveBatchInfo();
       const batchLen = info.points.length;
       const k = Math.min(parseInt($('selTopK').value, 10) || 5, Math.max(0, state.pointsB.length));
-      const est = batchLen * k;
+      const isValhalla = state.mode === 'motorcycle_valhalla' || state.mode === 'car_notoll_valhalla';
+      const perReq = isValhalla ? Math.max(1, Math.floor(50 / Math.max(5, k))) : Math.max(4, Math.floor(70 / Math.max(2, k)));
+      const est = batchLen > 0 && k > 0 ? Math.max(1, Math.ceil(batchLen / perReq)) : 0;
       $('routeReadyA').textContent = batchLen.toLocaleString('id-ID');
-      $('estRequests').textContent = est.toLocaleString('id-ID');
+      $('estRequests').textContent = est > 0 ? `~${est.toLocaleString('id-ID')} batch` : '0';
 
       const hintEl = $('calcHint');
       if (hintEl) {
@@ -2952,8 +2954,8 @@
           if (state.excludeSameRef) activeRuleParts.push('Ref ≠');
           const ruleNote = activeRuleParts.length ? ` • ${activeRuleParts.join(' & ')} aktif` : '';
           hintEl.innerHTML = info.totalBatches > 1
-            ? `Siap hitung <b>${info.label}</b> (${batchLen} Awal → ${state.pointsB.length.toLocaleString('id-ID')} FE${ruleNote}).`
-            : `Siap menghitung <b>${batchLen.toLocaleString('id-ID')} titik Awal</b> ke <b>${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End</b>${ruleNote}.`;
+            ? `⚡ Mode Matrix siap hitung <b>${info.label}</b> (${batchLen} Awal → ${state.pointsB.length.toLocaleString('id-ID')} FE${ruleNote}).`
+            : `⚡ Mode Matrix siap menghitung <b>${batchLen.toLocaleString('id-ID')} titik Awal</b> ke <b>${state.pointsB.length.toLocaleString('id-ID')} kandidat Far End</b>${ruleNote}.`;
         } else {
           hintEl.style.color = 'var(--ink-muted)';
           hintEl.innerHTML = `Butuh minimal 1 titik valid di Awal &amp; Far End (sekarang: <b>${state.pointsA.length} Awal</b>, <b>${state.pointsB.length} Far End</b>). Cek pemetaan kolom di Tab 1.`;
@@ -2962,12 +2964,12 @@
 
       const warn = $('largeBatchWarn');
       if (warn) {
-        if (est > 1500) {
+        if (est > 300) {
           warn.style.display = 'block';
-          warn.innerHTML = `<b>Batch masih besar (~${est.toLocaleString('id-ID')} request):</b> Disarankan perkecil <b>Ukuran Batch</b> ke <b>100–200 titik</b> &amp; pilih <b>Top 3</b> agar ringan dan cepat. Klik <b>Hentikan</b> kapan saja untuk export hasil sementara.`;
-        } else if (est > 500) {
+          warn.innerHTML = `<b>Batch cukup besar (~${est.toLocaleString('id-ID')} Matrix request):</b> Untuk ribuan titik, pilih <b>Mobil (OSRM)</b> atau gunakan <b>Google Colab</b> agar jauh lebih ngebut. Klik <b>Hentikan</b> kapan saja untuk export hasil sementara.`;
+        } else if (est > 100) {
           warn.style.display = 'block';
-          warn.innerHTML = `<b>Estimasi ~${est.toLocaleString('id-ID')} request</b> (cukup aman). Pilih <b>Top 3</b> atau <b>Mobil (OSRM)</b> kalau ingin lebih cepat.`;
+          warn.innerHTML = `<b>Estimasi ~${est.toLocaleString('id-ID')} Matrix request</b> (jauh lebih cepat dari mode 1-per-1). Pilih <b>Mobil (OSRM)</b> bila ingin 3x–5x lebih cepat lagi.`;
         } else {
           warn.style.display = 'none';
         }
@@ -3100,13 +3102,13 @@
     }
 
     /* =====================================================================
-       Routing Engines (OSRM + Valhalla) with Retry & Fallback
+       Routing Engines (OSRM + Valhalla) with Matrix Batching, Pacing & Fallback
     ===================================================================== */
     function sleep(ms) {
       return new Promise((res) => setTimeout(res, ms));
     }
 
-    async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
       const ctrl = new AbortController();
       const id = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
@@ -3119,11 +3121,63 @@
       }
     }
 
+    const valhallaState = {
+      fails: 0,
+      trips: 0,
+      cooldown: 0,
+      minIntervalMs: 350,
+      lastTs: 0,
+    };
+
+    function resetValhallaState() {
+      valhallaState.fails = 0;
+      valhallaState.trips = 0;
+      valhallaState.cooldown = 0;
+      valhallaState.minIntervalMs = 350;
+      valhallaState.lastTs = 0;
+    }
+
+    async function paceValhalla() {
+      const now = performance.now();
+      const wait = valhallaState.minIntervalMs - (now - valhallaState.lastTs);
+      if (wait > 0) await sleep(wait);
+      valhallaState.lastTs = performance.now();
+    }
+
+    function pairCacheKey(mode, a, b) {
+      return `${mode}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+    }
+
+    function putPairCache(key, entry) {
+      if (state.routeCache.size < 40000) {
+        state.routeCache.set(key, {
+          distanceKm: entry.distanceKm,
+          durationMin: entry.durationMin,
+          engine: entry.engine,
+          isFallback: !!entry.isFallback,
+        });
+      }
+    }
+
+    function buildValhallaCostingOptions(costing, avoidTolls) {
+      if (costing === 'auto' && avoidTolls) {
+        return { auto: { use_tolls: 0 } };
+      }
+      if (costing === 'motorcycle') {
+        return { motorcycle: { use_highways: 0.2, use_tolls: 0 } };
+      }
+      return null;
+    }
+
     async function routeOSRM(a, b, profile = 'driving', includeGeometry = false) {
       const overview = includeGeometry ? 'simplified' : 'false';
       const url = `https://router.project-osrm.org/route/v1/${profile}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=${overview}&geometries=geojson`;
-      const resp = await fetchWithTimeout(url, {}, 14000);
-      if (!resp.ok) throw new Error(`OSRM HTTP ${resp.status}`);
+      const resp = await fetchWithTimeout(url, {}, 10000);
+      if (!resp.ok) {
+        const err = new Error(`OSRM HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
       const data = await resp.json();
       if (data.code !== 'Ok' || !data.routes?.length) throw new Error('OSRM no route');
       const r = data.routes[0];
@@ -3131,8 +3185,8 @@
         ? r.geometry.coordinates.map(([lon, lat]) => [lat, lon])
         : null;
       return {
-        distanceKm: r.distance / 1000,
-        durationMin: r.duration / 60,
+        distanceKm: Math.max(0, r.distance / 1000),
+        durationMin: Math.max(0, r.duration / 60),
         geometry: latlngs,
         engine: profile === 'foot' ? 'OSRM Foot' : 'OSRM Driving',
         isFallback: false,
@@ -3147,12 +3201,11 @@
         ],
         costing,
         units: 'kilometers',
+        directions_type: 'none',
       };
-      if (costing === 'auto' && avoidTolls) {
-        body.costing_options = { auto: { use_tolls: 0 } };
-      } else if (costing === 'motorcycle') {
-        body.costing_options = { motorcycle: { use_highways: 0.2, use_tolls: 0 } };
-      }
+      const opts = buildValhallaCostingOptions(costing, avoidTolls);
+      if (opts) body.costing_options = opts;
+      await paceValhalla();
       const resp = await fetchWithTimeout(
         'https://valhalla1.openstreetmap.de/route',
         {
@@ -3160,34 +3213,160 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         },
-        16000
+        10000
       );
-      if (!resp.ok) throw new Error(`Valhalla HTTP ${resp.status}`);
+      if (resp.status === 429) {
+        valhallaState.minIntervalMs = Math.max(valhallaState.minIntervalMs, 1050);
+      }
+      if (!resp.ok) {
+        const err = new Error(`Valhalla HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
       const data = await resp.json();
       const leg = data?.trip?.legs?.[0];
       const summary = data?.trip?.summary;
       if (!leg || !summary) throw new Error('Valhalla no route');
       return {
-        distanceKm: summary.length,
-        durationMin: summary.time / 60,
+        distanceKm: Math.max(0, summary.length),
+        durationMin: Math.max(0, summary.time / 60),
         geometry: includeGeometry && leg.shape ? decodePolyline6(leg.shape) : null,
         engine: costing === 'motorcycle' ? 'Valhalla Motor' : 'Valhalla Non-Tol',
         isFallback: false,
       };
     }
 
+    async function matrixValhalla(sources, targets, costing = 'motorcycle', avoidTolls = true) {
+      const body = {
+        sources: sources.map((p) => ({ lat: p.lat, lon: p.lng })),
+        targets: targets.map((p) => ({ lat: p.lat, lon: p.lng })),
+        costing,
+        units: 'kilometers',
+      };
+      const opts = buildValhallaCostingOptions(costing, avoidTolls);
+      if (opts) body.costing_options = opts;
+      const postOpts = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      };
+      await paceValhalla();
+      let resp = await fetchWithTimeout('https://valhalla1.openstreetmap.de/sources_to_targets', postOpts, 12000);
+      if (resp.status === 429) {
+        valhallaState.minIntervalMs = Math.max(valhallaState.minIntervalMs, 1050);
+        const ra = parseFloat(resp.headers.get('Retry-After') || '');
+        const waitMs = Number.isFinite(ra) ? Math.min(2000, Math.max(800, ra * 1000)) : 1100;
+        await sleep(waitMs);
+        await paceValhalla();
+        resp = await fetchWithTimeout('https://valhalla1.openstreetmap.de/sources_to_targets', postOpts, 12000);
+      }
+      if (!resp.ok) {
+        const err = new Error(`Valhalla Matrix HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+      const data = await resp.json();
+      const s2t = data?.sources_to_targets;
+      const out = Array.from({ length: sources.length }, () => new Array(targets.length).fill(null));
+      if (s2t && !Array.isArray(s2t) && typeof s2t === 'object') {
+        const dists = s2t.distances || [];
+        const durs = s2t.durations || [];
+        for (let si = 0; si < Math.min(sources.length, dists.length); si++) {
+          const rowD = dists[si] || [];
+          const rowT = durs[si] || [];
+          for (let ti = 0; ti < Math.min(targets.length, rowD.length); ti++) {
+            const dVal = rowD[ti];
+            const tVal = rowT[ti];
+            if (dVal != null && tVal != null) {
+              out[si][ti] = { distanceKm: Math.max(0, Number(dVal)), durationMin: Math.max(0, Number(tVal) / 60) };
+            }
+          }
+        }
+      } else if (Array.isArray(s2t)) {
+        for (let si = 0; si < Math.min(sources.length, s2t.length); si++) {
+          const row = s2t[si];
+          if (!Array.isArray(row)) continue;
+          for (let ti = 0; ti < Math.min(targets.length, row.length); ti++) {
+            const cell = row[ti];
+            if (cell && cell.distance != null && cell.time != null) {
+              out[si][ti] = {
+                distanceKm: Math.max(0, Number(cell.distance)),
+                durationMin: Math.max(0, Number(cell.time) / 60),
+              };
+            }
+          }
+        }
+      } else {
+        throw new Error('Valhalla matrix unexpected format');
+      }
+      return out;
+    }
+
+    async function matrixOSRM(sources, targets, profile = 'driving') {
+      const coords = [];
+      const coordIdx = new Map();
+      const srcIdxs = [];
+      const dstIdxs = [];
+      for (let i = 0; i < sources.length; i++) {
+        const p = sources[i];
+        const ck = `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`;
+        if (!coordIdx.has(ck)) {
+          coordIdx.set(ck, coords.length);
+          coords.push(ck);
+        }
+        srcIdxs.push(coordIdx.get(ck));
+      }
+      for (let i = 0; i < targets.length; i++) {
+        const p = targets[i];
+        const ck = `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`;
+        if (!coordIdx.has(ck)) {
+          coordIdx.set(ck, coords.length);
+          coords.push(ck);
+        }
+        dstIdxs.push(coordIdx.get(ck));
+      }
+      const url = `https://router.project-osrm.org/table/v1/${profile}/${coords.join(';')}?sources=${srcIdxs.join(';')}&destinations=${dstIdxs.join(';')}&annotations=distance,duration`;
+      const resp = await fetchWithTimeout(url, {}, 12000);
+      if (!resp.ok) {
+        const err = new Error(`OSRM Table HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+      const data = await resp.json();
+      if (data.code !== 'Ok') throw new Error(`OSRM table ${data.code}`);
+      const dists = data.distances || [];
+      const durs = data.durations || [];
+      const out = Array.from({ length: sources.length }, () => new Array(targets.length).fill(null));
+      for (let si = 0; si < Math.min(sources.length, dists.length); si++) {
+        const rowD = dists[si] || [];
+        const rowT = durs[si] || [];
+        for (let ti = 0; ti < Math.min(targets.length, rowD.length); ti++) {
+          const dVal = rowD[ti];
+          const tVal = rowT[ti];
+          if (dVal != null && tVal != null) {
+            out[si][ti] = {
+              distanceKm: Math.max(0, Number(dVal) / 1000),
+              durationMin: Math.max(0, Number(tVal) / 60),
+            };
+          }
+        }
+      }
+      return out;
+    }
+
     async function getRoadRoute(a, b, mode, includeGeometry = false) {
-      const key = `${mode}|${a.lat.toFixed(6)},${a.lng.toFixed(6)}|${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+      const key = pairCacheKey(mode, a, b);
       // Compact cache holds ONLY numeric metrics (never large geometry arrays) to save RAM on big datasets
       if (!includeGeometry && state.routeCache.has(key)) {
-        return { ...state.routeCache.get(key), geometry: null };
+        return { ...state.routeCache.get(key), geometry: null, fromCache: true };
       }
 
       let result = null;
       const straightKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
+      const isValhalla = mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla';
+      const skipValhalla = isValhalla && valhallaState.cooldown > 0;
 
-      // Attempt primary engine (up to 2 tries)
-      for (let attempt = 0; attempt < 2; attempt++) {
+      if (!skipValhalla) {
         try {
           if (mode === 'car_osrm') {
             result = await routeOSRM(a, b, 'driving', includeGeometry);
@@ -3198,14 +3377,16 @@
           } else if (mode === 'car_notoll_valhalla') {
             result = await routeValhalla(a, b, 'auto', true, includeGeometry);
           }
-          if (result) break;
+          if (result && isValhalla) valhallaState.fails = 0;
         } catch (err) {
-          if (attempt === 0) await sleep(650);
+          if (isValhalla && err?.status !== 400) {
+            valhallaState.fails++;
+          }
         }
       }
 
       // Fallback to OSRM driving if Valhalla failed
-      if (!result && (mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla')) {
+      if (!result && isValhalla) {
         try {
           const fb = await routeOSRM(a, b, 'driving', includeGeometry);
           result = {
@@ -3227,20 +3408,201 @@
         };
       }
 
-      // Guard cache size against unbounded growth on huge spreadsheets
-      if (state.routeCache.size < 25000) {
-        state.routeCache.set(key, {
-          distanceKm: result.distanceKm,
-          durationMin: result.durationMin,
-          engine: result.engine,
-          isFallback: result.isFallback,
-        });
+      if (!includeGeometry) putPairCache(key, result);
+      return { ...result, fromCache: false };
+    }
+
+    // Fast O(N * K) Top-K Haversine candidate selector (avoids sorting full array on huge files)
+    function selectTopKCandidates(a, eligibleB, topK) {
+      const k = Math.min(topK, eligibleB.length);
+      if (k <= 0) return [];
+      if (k >= eligibleB.length) {
+        return eligibleB
+          .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
+          .sort((x, y) => x.straightKm - y.straightKm);
       }
-      return result;
+      const top = [];
+      let maxD = Infinity;
+      for (let j = 0; j < eligibleB.length; j++) {
+        const b = eligibleB[j];
+        const d = haversineKm(a.lat, a.lng, b.lat, b.lng);
+        if (top.length < k) {
+          top.push({ b, straightKm: d });
+          if (top.length === k) {
+            top.sort((x, y) => x.straightKm - y.straightKm);
+            maxD = top[k - 1].straightKm;
+          }
+        } else if (d < maxD) {
+          let pos = k - 1;
+          while (pos > 0 && d < top[pos - 1].straightKm) {
+            top[pos] = top[pos - 1];
+            pos--;
+          }
+          top[pos] = { b, straightKm: d };
+          maxD = top[k - 1].straightKm;
+        }
+      }
+      if (top.length < k) top.sort((x, y) => x.straightKm - y.straightKm);
+      return top;
+    }
+
+    function packValhallaMatrixBatch(items, startIdx, mode) {
+      const batchItems = [];
+      const batchSources = [];
+      const srcMap = new Map();
+      const batchTargets = [];
+      const tgtMap = new Map();
+      let minLat = 999, maxLat = -999, minLng = 999, maxLng = -999;
+
+      let idx = startIdx;
+      while (idx < items.length) {
+        const w = items[idx];
+        const a = w.a;
+        const uncachedNear = [];
+        for (let c = 0; c < w.candidates.length; c++) {
+          const cand = w.candidates[c];
+          if (state.routeCache.has(pairCacheKey(mode, a, cand.b))) continue;
+          if (cand.straightKm <= 150) uncachedNear.push(cand.b);
+        }
+        if (!uncachedNear.length) {
+          batchItems.push(w);
+          idx++;
+          if (batchItems.length >= 40) break;
+          continue;
+        }
+
+        const ak = `${a.lat.toFixed(6)},${a.lng.toFixed(6)}`;
+        const newSrc = srcMap.has(ak) ? 0 : 1;
+        const seenNt = new Set();
+        const uniqNewTgts = [];
+        for (let j = 0; j < uncachedNear.length; j++) {
+          const b = uncachedNear[j];
+          const bk = `${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+          if (!tgtMap.has(bk) && !seenNt.has(bk)) {
+            seenNt.add(bk);
+            uniqNewTgts.push(b);
+          }
+        }
+
+        const candNs = batchSources.length + newSrc;
+        const candNt = batchTargets.length + uniqNewTgts.length;
+        let cMinLat = Math.min(minLat, a.lat);
+        let cMaxLat = Math.max(maxLat, a.lat);
+        let cMinLng = Math.min(minLng, a.lng);
+        let cMaxLng = Math.max(maxLng, a.lng);
+        for (let j = 0; j < uniqNewTgts.length; j++) {
+          const p = uniqNewTgts[j];
+          if (p.lat < cMinLat) cMinLat = p.lat;
+          if (p.lat > cMaxLat) cMaxLat = p.lat;
+          if (p.lng < cMinLng) cMinLng = p.lng;
+          if (p.lng > cMaxLng) cMaxLng = p.lng;
+        }
+        const spanOk = (cMaxLat - cMinLat <= 1.35) && (cMaxLng - cMinLng <= 1.35);
+
+        if (batchSources.length > 0 && (candNs * candNt > 50 || candNs + candNt > 50 || candNs > 25 || candNt > 25 || !spanOk)) {
+          break;
+        }
+
+        if (newSrc) {
+          srcMap.set(ak, batchSources.length);
+          batchSources.push(a);
+        }
+        for (let j = 0; j < uniqNewTgts.length; j++) {
+          const b = uniqNewTgts[j];
+          const bk = `${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+          tgtMap.set(bk, batchTargets.length);
+          batchTargets.push(b);
+        }
+        minLat = cMinLat; maxLat = cMaxLat; minLng = cMinLng; maxLng = cMaxLng;
+        batchItems.push(w);
+        idx++;
+        if (batchSources.length * batchTargets.length >= 50) break;
+      }
+      return { batchItems, batchSources, batchTargets, nextIdx: idx };
+    }
+
+    function packOSRMMatrixBatch(items, startIdx, mode, maxUniqueCoords = 72) {
+      const batchItems = [];
+      const batchSources = [];
+      const srcMap = new Map();
+      const batchTargets = [];
+      const tgtMap = new Map();
+      const allCoords = new Set();
+
+      let idx = startIdx;
+      while (idx < items.length) {
+        const w = items[idx];
+        const a = w.a;
+        const uncached = [];
+        for (let c = 0; c < w.candidates.length; c++) {
+          const cand = w.candidates[c];
+          if (!state.routeCache.has(pairCacheKey(mode, a, cand.b))) uncached.push(cand.b);
+        }
+        if (!uncached.length) {
+          batchItems.push(w);
+          idx++;
+          if (batchItems.length >= 60) break;
+          continue;
+        }
+
+        const ak = `${a.lat.toFixed(6)},${a.lng.toFixed(6)}`;
+        const addedCoords = new Set();
+        if (!allCoords.has(ak)) addedCoords.add(ak);
+        const seenNt = new Set();
+        const uniqNewTgts = [];
+        for (let j = 0; j < uncached.length; j++) {
+          const b = uncached[j];
+          const bk = `${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+          if (!allCoords.has(bk)) addedCoords.add(bk);
+          if (!tgtMap.has(bk) && !seenNt.has(bk)) {
+            seenNt.add(bk);
+            uniqNewTgts.push(b);
+          }
+        }
+
+        if (batchSources.length > 0 && (allCoords.size + addedCoords.size > maxUniqueCoords || batchItems.length >= 35)) {
+          break;
+        }
+
+        if (!srcMap.has(ak)) {
+          srcMap.set(ak, batchSources.length);
+          batchSources.push(a);
+        }
+        for (let j = 0; j < uniqNewTgts.length; j++) {
+          const b = uniqNewTgts[j];
+          const bk = `${b.lat.toFixed(6)},${b.lng.toFixed(6)}`;
+          tgtMap.set(bk, batchTargets.length);
+          batchTargets.push(b);
+        }
+        addedCoords.forEach((ck) => allCoords.add(ck));
+        batchItems.push(w);
+        idx++;
+      }
+      return { batchItems, batchSources, batchTargets, nextIdx: idx };
+    }
+
+    function storeMatrixToCache(mode, batchSources, batchTargets, mat, engineLabel, isFallback) {
+      if (!mat) return;
+      for (let si = 0; si < batchSources.length; si++) {
+        const row = mat[si];
+        if (!row) continue;
+        const sa = batchSources[si];
+        for (let ti = 0; ti < batchTargets.length; ti++) {
+          const cell = row[ti];
+          if (cell) {
+            putPairCache(pairCacheKey(mode, sa, batchTargets[ti]), {
+              distanceKm: cell.distanceKm,
+              durationMin: cell.durationMin,
+              engine: engineLabel,
+              isFallback,
+            });
+          }
+        }
+      }
     }
 
     /* =====================================================================
-       Main Batch Calculation
+       Main Batch Calculation (Super-Fast Matrix Engine)
     ===================================================================== */
     async function runCalculation() {
       if (state.isRunning) return;
@@ -3253,12 +3615,16 @@
       const topK = parseInt($('selTopK').value, 10) || 5;
       const metric = $('selMetric').value; // 'distance' | 'duration'
       const mode = state.mode;
+      const isValhallaMode = mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla';
+      const valhallaCosting = mode === 'motorcycle_valhalla' ? 'motorcycle' : 'auto';
+      const osrmProfile = mode === 'foot_osrm' ? 'foot' : 'driving';
       const autoContinue = initialBatch.totalBatches > 1 && $('chkAutoContinue').checked;
       const autoSaveFmt = autoContinue ? $('selAutoSave').value : 'none';
       const totalBatches = initialBatch.totalBatches;
       const startBatchIdx = initialBatch.batchIndex;
       const endBatchIdx = autoContinue ? totalBatches - 1 : startBatchIdx;
 
+      resetValhallaState();
       state.isRunning = true;
       state.stopRequested = false;
       state.results = [];
@@ -3287,21 +3653,19 @@
           const targetPointsA = batch.points;
           if (!targetPointsA.length) continue;
 
-          const skipWinnerGeom = targetPointsA.length > 500 || (autoContinue && autoSaveFmt === 'csv');
-          const batchResults = [];
+          // Skip slow per-winner road polyline fetch on >200 pts or auto-CSV/Excel (distances remain 100% real road distances!)
+          const skipWinnerGeom = targetPointsA.length > 200 || (autoContinue && autoSaveFmt !== 'kmz' && autoSaveFmt !== 'none');
+          const batchResultsSlot = new Array(targetPointsA.length).fill(null);
           state.lastRunLabel = batch.label;
           state.lastRunSlug = batch.slug;
-
-          const totalReqs = targetPointsA.length * Math.min(topK, Math.max(1, state.pointsB.length - (state.excludeSameRef ? 1 : 0)));
-          let doneReqs = 0;
-          let lastUiTick = 0;
 
           const bPrefix = totalBatches > 1 ? `Batch ${bIdx + 1}/${totalBatches} • ` : '';
           $('progressFill').style.width = '0%';
           $('progressPct').textContent = '0%';
-          $('progressLabel').textContent = `${bPrefix}Menghitung ${targetPointsA.length} titik...`;
+          $('progressLabel').textContent = `${bPrefix}Pre-filter ${targetPointsA.length} titik...`;
+          $('progressSub').textContent = 'Menyiapkan Matrix batch (Mode Cepat)...';
 
-          // Pre-bucket Far End candidates by Ring1/Ring2 once per batch for fast O(R) lookup on large files
+          // Pre-bucket Far End candidates by Ring1/Ring2 once per batch for fast O(R) lookup
           const pointsBByRing = state.requireSameRing ? new Map() : null;
           if (pointsBByRing) {
             for (let j = 0; j < state.pointsB.length; j++) {
@@ -3312,14 +3676,14 @@
             }
           }
 
-          for (let i = 0; i < targetPointsA.length; i++) {
-            if (state.stopRequested) {
-              showToast(`Proses dihentikan pada ${bPrefix}${i}/${targetPointsA.length} titik.`);
-              break;
-            }
+          // Step 1: Fast O(N*K) candidate selection for all origins in this batch
+          const workItems = [];
+          let donePoints = 0;
+          let matrixReqs = 0;
+          const tBatchStart = performance.now();
 
+          for (let i = 0; i < targetPointsA.length; i++) {
             const a = targetPointsA[i];
-            // Rule 2: Ring1 = Ring2 (only candidates inside the exact same Ring may match)
             let eligibleB = state.pointsB;
             let excludedRingCount = 0;
             if (state.requireSameRing && a.ringNorm) {
@@ -3327,7 +3691,6 @@
               excludedRingCount = state.pointsB.length - sameRingList.length;
               eligibleB = sameRingList;
             }
-            // Rule 1: Ref Awal ≠ Ref Far End (e.g., Subring A ≠ Subring B / Kolom A ≠ Kolom E)
             let excludedCount = 0;
             if (state.excludeSameRef && a.refNorm) {
               const diffRefList = eligibleB.filter((b) => !(b.refNorm && b.refNorm === a.refNorm));
@@ -3337,7 +3700,7 @@
 
             if (!eligibleB.length) {
               skippedAllCount++;
-              batchResults.push({
+              batchResultsSlot[i] = {
                 a,
                 b: null,
                 noFe: true,
@@ -3353,71 +3716,196 @@
                 excludedCount,
                 excludedRingCount,
                 gmapsUrl: '',
-              });
+              };
+              donePoints++;
               continue;
             }
 
-            // Pre-filter by Haversine distance
-            const candidates = eligibleB
-              .map((b) => ({ b, straightKm: haversineKm(a.lat, a.lng, b.lat, b.lng) }))
-              .sort((x, y) => x.straightKm - y.straightKm)
-              .slice(0, Math.min(topK, eligibleB.length));
+            const candidates = selectTopKCandidates(a, eligibleB, topK);
+            workItems.push({ origIdx: i, a, candidates, excludedCount, excludedRingCount });
+          }
 
+          // Order workItems by (Ring, ~5km spatial cell) so origins share Far End targets inside 1 Matrix call!
+          workItems.sort((x, y) => {
+            const rx = x.a.ringNorm || '';
+            const ry = y.a.ringNorm || '';
+            if (rx !== ry) return rx < ry ? -1 : 1;
+            const lx = Math.round(x.a.lat * 20) - Math.round(y.a.lat * 20);
+            if (lx !== 0) return lx;
+            return Math.round(x.a.lng * 20) - Math.round(y.a.lng * 20);
+          });
+
+          const updateBatchUI = (detailText) => {
+            const pct = Math.min(100, Math.round((donePoints / Math.max(1, targetPointsA.length)) * 100));
+            const elapsedSec = Math.max(0.05, (performance.now() - tBatchStart) / 1000);
+            const rate = donePoints / elapsedSec;
+            const remSec = (targetPointsA.length - donePoints) / Math.max(0.1, rate);
+            const etaTxt = donePoints > 0 && remSec > 1 ? ` • ETA ~${remSec >= 60 ? `${(remSec / 60).toFixed(1)} mnt` : `${Math.ceil(remSec)} dtk`}` : '';
+            $('progressFill').style.width = `${pct}%`;
+            $('progressPct').textContent = `${pct}%`;
+            $('progressLabel').textContent = `${bPrefix}Titik ${donePoints}/${targetPointsA.length} (⚡ ${matrixReqs} batch req)`;
+            $('progressSub').textContent = `${rate.toFixed(1)} titik/dtk${etaTxt}${detailText ? ` • ${detailText}` : ''}`;
+          };
+
+          const finalizeWorkItem = async (w) => {
             let best = null;
-            for (let c = 0; c < candidates.length; c++) {
+            for (let c = 0; c < w.candidates.length; c++) {
               if (state.stopRequested) break;
-              const cand = candidates[c];
-              // During screening, skip geometry for OSRM (overview=false) and discard losing Valhalla shapes
-              const needGeomNow = !skipWinnerGeom && mode.includes('valhalla');
-              const r = await getRoadRoute(a, cand.b, mode, needGeomNow);
-              doneReqs++;
-
-              const now = Date.now();
-              if (now - lastUiTick > 80 || doneReqs === totalReqs) {
-                lastUiTick = now;
-                const reqPct = Math.min(100, Math.round((doneReqs / Math.max(1, totalReqs)) * 100));
-                $('progressFill').style.width = `${reqPct}%`;
-                $('progressPct').textContent = `${reqPct}%`;
-                $('progressLabel').textContent = `${bPrefix}Titik ${i + 1}/${targetPointsA.length} (${doneReqs}/${totalReqs})`;
-                $('progressSub').textContent = `${a.label} → uji ${cand.b.label}...`;
-              }
+              const cand = w.candidates[c];
+              const key = pairCacheKey(mode, w.a, cand.b);
+              const cached = state.routeCache.get(key);
+              const r = cached
+                ? { ...cached, geometry: null, fromCache: true }
+                : await getRoadRoute(w.a, cand.b, mode, false);
 
               const score = metric === 'duration' ? r.durationMin : r.distanceKm;
               const bestScore = best ? (metric === 'duration' ? best.durationMin : best.distanceKm) : Infinity;
-
               if (score < bestScore) {
                 best = {
-                  a,
+                  a: w.a,
                   b: cand.b,
                   noFe: false,
                   remarks: 'FE found',
                   distanceKm: r.distanceKm,
                   durationMin: r.durationMin,
                   straightKm: cand.straightKm,
-                  geometry: r.geometry, // kept only for current winner (null for OSRM until winner fetched)
+                  geometry: null,
                   engine: r.engine,
                   isFallback: r.isFallback,
                   modeLabel: MODE_META[mode].label,
-                  testedCount: candidates.length,
-                  excludedCount,
-                  excludedRingCount,
-                  gmapsUrl: buildGmapsUrl(a, cand.b, mode),
+                  testedCount: w.candidates.length,
+                  excludedCount: w.excludedCount,
+                  excludedRingCount: w.excludedRingCount,
+                  gmapsUrl: buildGmapsUrl(w.a, cand.b, mode),
                 };
               }
-              // Polite small pause for public demo servers
-              await sleep(mode.includes('valhalla') ? 220 : 120);
             }
-
             if (best) {
-              // Fetch simplified geometry ONLY for the winning route (skipped on >500 pts or auto-CSV to save RAM)
-              if (!best.geometry && !skipWinnerGeom && !state.stopRequested) {
-                const wr = await getRoadRoute(best.a, best.b, mode, true);
-                best.geometry = wr.geometry || [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
-              } else if (!best.geometry) {
-                best.geometry = [[best.a.lat, best.a.lng], [best.b.lat, best.b.lng]];
-              }
               if (best.isFallback) fallbackCount++;
-              batchResults.push(best);
+              batchResultsSlot[w.origIdx] = best;
+            }
+            donePoints++;
+            return best;
+          };
+
+          updateBatchUI('Mulai Matrix routing...');
+
+          // Step 2: Execute Matrix Batches!
+          let cursor = 0;
+          if (!isValhallaMode) {
+            // OSRM: 3 concurrent /table/v1/ workers per wave (50-150+ titik/dtk!)
+            const engLabel = osrmProfile === 'foot' ? 'OSRM Foot' : 'OSRM Driving';
+            while (cursor < workItems.length && !state.stopRequested) {
+              const wave = [];
+              for (let w = 0; w < 3 && cursor < workItems.length; w++) {
+                const packed = packOSRMMatrixBatch(workItems, cursor, mode);
+                cursor = packed.nextIdx;
+                wave.push(packed);
+              }
+              await Promise.all(
+                wave.map(async (packed) => {
+                  if (!packed.batchSources.length || !packed.batchTargets.length || state.stopRequested) return;
+                  matrixReqs++;
+                  try {
+                    const mat = await matrixOSRM(packed.batchSources, packed.batchTargets, osrmProfile);
+                    storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, mat, engLabel, false);
+                  } catch (_) {}
+                })
+              );
+              let lastLabel = '';
+              for (let w = 0; w < wave.length && !state.stopRequested; w++) {
+                const items = wave[w].batchItems;
+                for (let k = 0; k < items.length && !state.stopRequested; k++) {
+                  const res = await finalizeWorkItem(items[k]);
+                  if (res) lastLabel = `${res.a.label} → ${res.b.label}`;
+                }
+              }
+              updateBatchUI(lastLabel);
+            }
+          } else {
+            // Valhalla: packed /sources_to_targets (<=50 OD pairs/req) + instant OSRM Table fallback on throttle/outage
+            const engLabel = valhallaCosting === 'motorcycle' ? 'Valhalla Motor' : 'Valhalla Non-Tol';
+            while (cursor < workItems.length && !state.stopRequested) {
+              const useOsrmFallback = valhallaState.cooldown > 0;
+              let packed;
+              if (useOsrmFallback) {
+                valhallaState.cooldown--;
+                packed = packOSRMMatrixBatch(workItems, cursor, mode);
+                cursor = packed.nextIdx;
+                if (packed.batchSources.length && packed.batchTargets.length) {
+                  matrixReqs++;
+                  try {
+                    const mat = await matrixOSRM(packed.batchSources, packed.batchTargets, 'driving');
+                    storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, mat, 'OSRM Table (Fallback Mobil)', true);
+                  } catch (_) {}
+                }
+              } else {
+                packed = packValhallaMatrixBatch(workItems, cursor, mode);
+                cursor = packed.nextIdx;
+                if (packed.batchSources.length && packed.batchTargets.length) {
+                  matrixReqs++;
+                  try {
+                    const mat = await matrixValhalla(packed.batchSources, packed.batchTargets, valhallaCosting, true);
+                    valhallaState.fails = 0;
+                    valhallaState.trips = 0;
+                    storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, mat, engLabel, false);
+                  } catch (err) {
+                    const isClient400 = err?.status === 400;
+                    if (!isClient400) {
+                      valhallaState.fails++;
+                      if (valhallaState.fails >= 2) {
+                        valhallaState.trips++;
+                        valhallaState.cooldown = Math.min(40, 8 * Math.pow(2, valhallaState.trips - 1));
+                        showToast('Server Valhalla sibuk — beralih sementara ke OSRM Table Matrix agar tetap cepat.', 3200);
+                      }
+                    }
+                    try {
+                      matrixReqs++;
+                      const fbMat = await matrixOSRM(packed.batchSources, packed.batchTargets, 'driving');
+                      storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, fbMat, 'OSRM Table (Fallback Mobil)', true);
+                    } catch (_) {}
+                  }
+                }
+              }
+
+              let lastLabel = '';
+              for (let k = 0; k < packed.batchItems.length && !state.stopRequested; k++) {
+                const res = await finalizeWorkItem(packed.batchItems[k]);
+                if (res) lastLabel = `${res.a.label} → ${res.b.label}`;
+              }
+              updateBatchUI(lastLabel);
+            }
+          }
+
+          if (state.stopRequested) {
+            showToast(`Proses dihentikan pada ${bPrefix}${donePoints}/${targetPointsA.length} titik.`);
+          }
+
+          const batchResults = batchResultsSlot.filter(Boolean);
+
+          // Step 3: Fetch winning route road geometry ONLY for small batches (<=200 pts) or KMZ auto-save
+          const winnersNeedingGeom = batchResults.filter((r) => !r.noFe && !r.geometry);
+          if (winnersNeedingGeom.length > 0 && !skipWinnerGeom && !state.stopRequested) {
+            $('progressLabel').textContent = `${bPrefix}Menggambar jalur peta (${winnersNeedingGeom.length} rute)...`;
+            const geomConcurrency = isValhallaMode ? 1 : 3;
+            let gIdx = 0;
+            const runGeomWorker = async () => {
+              while (gIdx < winnersNeedingGeom.length && !state.stopRequested) {
+                const r = winnersNeedingGeom[gIdx++];
+                const wr = await getRoadRoute(r.a, r.b, mode, true);
+                r.geometry = wr.geometry || [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
+                if (gIdx % 5 === 0 || gIdx === winnersNeedingGeom.length) {
+                  $('progressSub').textContent = `Ambil bentuk jalan ${gIdx}/${winnersNeedingGeom.length}...`;
+                }
+              }
+            };
+            await Promise.all(Array.from({ length: geomConcurrency }, runGeomWorker));
+          }
+          // Ensure every matched result has a valid fallback line for map/KMZ
+          for (let i = 0; i < batchResults.length; i++) {
+            const r = batchResults[i];
+            if (!r.noFe && !r.geometry) {
+              r.geometry = [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
             }
           }
 
@@ -3441,9 +3929,9 @@
             completedBatches++;
           }
 
-          // Cancelable 2-second cooldown pause between automatic batches so CPU & API stay cool
+          // Cancelable short cooldown pause between automatic batches
           if (autoContinue && bIdx < endBatchIdx && !state.stopRequested) {
-            for (let tick = 8; tick > 0; tick--) {
+            for (let tick = 4; tick > 0; tick--) {
               if (state.stopRequested) break;
               const secs = Math.ceil(tick / 4);
               $('progressLabel').textContent = `Batch ${bIdx + 1}/${totalBatches} selesai`;
@@ -4452,6 +4940,7 @@
           card.classList.add('active');
           state.mode = card.dataset.mode;
           $('modeNote').innerHTML = `<strong>Info Engine:</strong> ${MODE_META[state.mode].note}`;
+          updateEstimateRequests();
           updateTabStates();
         });
       });
