@@ -3125,7 +3125,7 @@
       fails: 0,
       trips: 0,
       cooldown: 0,
-      minIntervalMs: 350,
+      minIntervalMs: 150,
       lastTs: 0,
     };
 
@@ -3133,8 +3133,20 @@
       valhallaState.fails = 0;
       valhallaState.trips = 0;
       valhallaState.cooldown = 0;
-      valhallaState.minIntervalMs = 350;
+      valhallaState.minIntervalMs = 150;
       valhallaState.lastTs = 0;
+    }
+
+    function recordValhallaFail(err) {
+      if (err?.status === 400) return;
+      valhallaState.fails++;
+      if (valhallaState.fails >= 2) {
+        valhallaState.trips++;
+        valhallaState.cooldown = Math.min(60, 15 * Math.pow(2, valhallaState.trips - 1));
+        if (typeof showToast === 'function') {
+          showToast('Server Valhalla sibuk — beralih sementara ke OSRM Table Matrix agar tetap cepat.', 3200);
+        }
+      }
     }
 
     async function paceValhalla() {
@@ -3172,7 +3184,7 @@
     async function routeOSRM(a, b, profile = 'driving', includeGeometry = false) {
       const overview = includeGeometry ? 'simplified' : 'false';
       const url = `https://router.project-osrm.org/route/v1/${profile}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=${overview}&geometries=geojson`;
-      const resp = await fetchWithTimeout(url, {}, 10000);
+      const resp = await fetchWithTimeout(url, {}, 6000);
       if (!resp.ok) {
         const err = new Error(`OSRM HTTP ${resp.status}`);
         err.status = resp.status;
@@ -3213,10 +3225,10 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         },
-        10000
+        6000
       );
       if (resp.status === 429) {
-        valhallaState.minIntervalMs = Math.max(valhallaState.minIntervalMs, 1050);
+        valhallaState.minIntervalMs = Math.max(valhallaState.minIntervalMs, 950);
       }
       if (!resp.ok) {
         const err = new Error(`Valhalla HTTP ${resp.status}`);
@@ -3251,14 +3263,14 @@
         body: JSON.stringify(body),
       };
       await paceValhalla();
-      let resp = await fetchWithTimeout('https://valhalla1.openstreetmap.de/sources_to_targets', postOpts, 12000);
+      let resp = await fetchWithTimeout('https://valhalla1.openstreetmap.de/sources_to_targets', postOpts, 8000);
       if (resp.status === 429) {
-        valhallaState.minIntervalMs = Math.max(valhallaState.minIntervalMs, 1050);
+        valhallaState.minIntervalMs = Math.max(valhallaState.minIntervalMs, 950);
         const ra = parseFloat(resp.headers.get('Retry-After') || '');
-        const waitMs = Number.isFinite(ra) ? Math.min(2000, Math.max(800, ra * 1000)) : 1100;
+        const waitMs = Number.isFinite(ra) ? Math.min(1000, Math.max(400, ra * 1000)) : 500;
         await sleep(waitMs);
         await paceValhalla();
-        resp = await fetchWithTimeout('https://valhalla1.openstreetmap.de/sources_to_targets', postOpts, 12000);
+        resp = await fetchWithTimeout('https://valhalla1.openstreetmap.de/sources_to_targets', postOpts, 8000);
       }
       if (!resp.ok) {
         const err = new Error(`Valhalla Matrix HTTP ${resp.status}`);
@@ -3326,7 +3338,7 @@
         dstIdxs.push(coordIdx.get(ck));
       }
       const url = `https://router.project-osrm.org/table/v1/${profile}/${coords.join(';')}?sources=${srcIdxs.join(';')}&destinations=${dstIdxs.join(';')}&annotations=distance,duration`;
-      const resp = await fetchWithTimeout(url, {}, 12000);
+      const resp = await fetchWithTimeout(url, {}, 8000);
       if (!resp.ok) {
         const err = new Error(`OSRM Table HTTP ${resp.status}`);
         err.status = resp.status;
@@ -3379,8 +3391,8 @@
           }
           if (result && isValhalla) valhallaState.fails = 0;
         } catch (err) {
-          if (isValhalla && err?.status !== 400) {
-            valhallaState.fails++;
+          if (isValhalla) {
+            recordValhallaFail(err);
           }
         }
       }
@@ -3521,7 +3533,7 @@
       return { batchItems, batchSources, batchTargets, nextIdx: idx };
     }
 
-    function packOSRMMatrixBatch(items, startIdx, mode, maxUniqueCoords = 72) {
+    function packOSRMMatrixBatch(items, startIdx, mode, maxUniqueCoords = 75) {
       const batchItems = [];
       const batchSources = [];
       const srcMap = new Map();
@@ -3653,8 +3665,8 @@
           const targetPointsA = batch.points;
           if (!targetPointsA.length) continue;
 
-          // Skip slow per-winner road polyline fetch on >200 pts or auto-CSV/Excel (distances remain 100% real road distances!)
-          const skipWinnerGeom = targetPointsA.length > 200 || (autoContinue && autoSaveFmt !== 'kmz' && autoSaveFmt !== 'none');
+          // Skip slow per-winner road polyline fetch on >20 pts (Valhalla) / >80 pts (OSRM) or auto-CSV/Excel (distances remain 100% real road distances!)
+          const skipWinnerGeom = (isValhallaMode ? targetPointsA.length > 20 : targetPointsA.length > 80) || (autoContinue && autoSaveFmt !== 'kmz' && autoSaveFmt !== 'none');
           const batchResultsSlot = new Array(targetPointsA.length).fill(null);
           state.lastRunLabel = batch.label;
           state.lastRunSlug = batch.slug;
@@ -3793,11 +3805,11 @@
           // Step 2: Execute Matrix Batches!
           let cursor = 0;
           if (!isValhallaMode) {
-            // OSRM: 3 concurrent /table/v1/ workers per wave (50-150+ titik/dtk!)
+            // OSRM: 5 concurrent /table/v1/ workers per wave (super fast!)
             const engLabel = osrmProfile === 'foot' ? 'OSRM Foot' : 'OSRM Driving';
             while (cursor < workItems.length && !state.stopRequested) {
               const wave = [];
-              for (let w = 0; w < 3 && cursor < workItems.length; w++) {
+              for (let w = 0; w < 5 && cursor < workItems.length; w++) {
                 const packed = packOSRMMatrixBatch(workItems, cursor, mode);
                 cursor = packed.nextIdx;
                 wave.push(packed);
@@ -3823,24 +3835,33 @@
               updateBatchUI(lastLabel);
             }
           } else {
-            // Valhalla: packed /sources_to_targets (<=50 OD pairs/req) + instant OSRM Table fallback on throttle/outage
+            // Valhalla: packed /sources_to_targets (<=50 OD pairs/req) + parallel 5-worker OSRM Table fallback on throttle/outage
             const engLabel = valhallaCosting === 'motorcycle' ? 'Valhalla Motor' : 'Valhalla Non-Tol';
             while (cursor < workItems.length && !state.stopRequested) {
               const useOsrmFallback = valhallaState.cooldown > 0;
-              let packed;
+              let waveItems = [];
               if (useOsrmFallback) {
-                valhallaState.cooldown--;
-                packed = packOSRMMatrixBatch(workItems, cursor, mode);
-                cursor = packed.nextIdx;
-                if (packed.batchSources.length && packed.batchTargets.length) {
-                  matrixReqs++;
-                  try {
-                    const mat = await matrixOSRM(packed.batchSources, packed.batchTargets, 'driving');
-                    storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, mat, 'OSRM Table (Fallback Mobil)', true);
-                  } catch (_) {}
+                const waveN = Math.min(valhallaState.cooldown, 5);
+                const wave = [];
+                for (let w = 0; w < waveN && cursor < workItems.length; w++) {
+                  const packed = packOSRMMatrixBatch(workItems, cursor, mode);
+                  cursor = packed.nextIdx;
+                  wave.push(packed);
                 }
+                valhallaState.cooldown = Math.max(0, valhallaState.cooldown - wave.length);
+                await Promise.all(
+                  wave.map(async (packed) => {
+                    if (!packed.batchSources.length || !packed.batchTargets.length || state.stopRequested) return;
+                    matrixReqs++;
+                    try {
+                      const mat = await matrixOSRM(packed.batchSources, packed.batchTargets, 'driving');
+                      storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, mat, 'OSRM Table (Fallback Mobil)', true);
+                    } catch (_) {}
+                  })
+                );
+                for (let w = 0; w < wave.length; w++) waveItems.push(...wave[w].batchItems);
               } else {
-                packed = packValhallaMatrixBatch(workItems, cursor, mode);
+                const packed = packValhallaMatrixBatch(workItems, cursor, mode);
                 cursor = packed.nextIdx;
                 if (packed.batchSources.length && packed.batchTargets.length) {
                   matrixReqs++;
@@ -3850,15 +3871,7 @@
                     valhallaState.trips = 0;
                     storeMatrixToCache(mode, packed.batchSources, packed.batchTargets, mat, engLabel, false);
                   } catch (err) {
-                    const isClient400 = err?.status === 400;
-                    if (!isClient400) {
-                      valhallaState.fails++;
-                      if (valhallaState.fails >= 2) {
-                        valhallaState.trips++;
-                        valhallaState.cooldown = Math.min(40, 8 * Math.pow(2, valhallaState.trips - 1));
-                        showToast('Server Valhalla sibuk — beralih sementara ke OSRM Table Matrix agar tetap cepat.', 3200);
-                      }
-                    }
+                    recordValhallaFail(err);
                     try {
                       matrixReqs++;
                       const fbMat = await matrixOSRM(packed.batchSources, packed.batchTargets, 'driving');
@@ -3866,11 +3879,12 @@
                     } catch (_) {}
                   }
                 }
+                waveItems = packed.batchItems;
               }
 
               let lastLabel = '';
-              for (let k = 0; k < packed.batchItems.length && !state.stopRequested; k++) {
-                const res = await finalizeWorkItem(packed.batchItems[k]);
+              for (let k = 0; k < waveItems.length && !state.stopRequested; k++) {
+                const res = await finalizeWorkItem(waveItems[k]);
                 if (res) lastLabel = `${res.a.label} → ${res.b.label}`;
               }
               updateBatchUI(lastLabel);
@@ -3883,11 +3897,11 @@
 
           const batchResults = batchResultsSlot.filter(Boolean);
 
-          // Step 3: Fetch winning route road geometry ONLY for small batches (<=200 pts) or KMZ auto-save
+          // Step 3: Fetch winning route road geometry ONLY for small batches (<=20 Valhalla / <=80 OSRM) or KMZ auto-save
           const winnersNeedingGeom = batchResults.filter((r) => !r.noFe && !r.geometry);
           if (winnersNeedingGeom.length > 0 && !skipWinnerGeom && !state.stopRequested) {
             $('progressLabel').textContent = `${bPrefix}Menggambar jalur peta (${winnersNeedingGeom.length} rute)...`;
-            const geomConcurrency = isValhallaMode ? 1 : 3;
+            const geomConcurrency = isValhallaMode && valhallaState.cooldown <= 0 ? 1 : 5;
             let gIdx = 0;
             const runGeomWorker = async () => {
               while (gIdx < winnersNeedingGeom.length && !state.stopRequested) {
