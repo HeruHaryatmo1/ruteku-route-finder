@@ -3987,19 +3987,21 @@
     /* =====================================================================
        Results List UI
     ===================================================================== */
-    function getFilteredSortedResults() {
+    function getFilteredSortedResults(rankInfo) {
+      const info = rankInfo || computeRankingInfo(state.results);
       const q = $('searchResult').value.trim().toLowerCase();
       const sortBy = $('sortResult').value;
 
       let arr = state.results.map((r, origIdx) => ({ r, origIdx }));
       if (q) {
-        arr = arr.filter(({ r }) =>
+        arr = arr.filter(({ r, origIdx }) =>
           r.a.label.toLowerCase().includes(q) ||
           (r.b?.label || '').toLowerCase().includes(q) ||
           (r.a.ring || '').toLowerCase().includes(q) ||
           (r.b?.ring || '').toLowerCase().includes(q) ||
           (r.a.ref || '').toLowerCase().includes(q) ||
           (r.b?.ref || '').toLowerCase().includes(q) ||
+          (info.flags[origIdx] || '').toLowerCase().includes(q) ||
           (r.remarks || (isNoFeResult(r) ? 'No find FE' : 'FE found')).toLowerCase().includes(q) ||
           r.a.raw.toLowerCase().includes(q) ||
           (r.b?.raw || '').toLowerCase().includes(q)
@@ -4034,8 +4036,8 @@
       $('sumAvg').textContent = `${avgKm.toFixed(2)} km`;
       $('sumTotal').textContent = `${totalKm.toFixed(1)} km`;
 
-      const ranks = computeNearestRanks(state.results);
-      const list = getFilteredSortedResults();
+      const rankInfo = computeRankingInfo(state.results);
+      const list = getFilteredSortedResults(rankInfo);
       const container = $('resultList');
       const pager = $('resultPager');
 
@@ -4102,9 +4104,14 @@
           }
           const pillCls = r.isFallback ? 'pill pill-warn' : 'pill pill-ok';
           const mins = Math.max(1, Math.round(r.durationMin));
-          const rankNum = ranks[origIdx];
+          const rankNum = rankInfo.ranks[origIdx];
+          const flagTxt = rankInfo.flags[origIdx];
+          const groupTotal = rankInfo.groupTotals[origIdx];
           const groupLabel = [r.a.ring, r.a.ref].filter(Boolean).join(' / ') || 'semua';
           const rankBadge = `<span class="pill" style="background:var(--origin-soft);color:var(--origin);" title="Urutan terdekat dalam grup ${escapeHtml(groupLabel)}">#${rankNum}</span>`;
+          const midBadge = flagTxt
+            ? `<span class="pill" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;" title="Node tengah di grup ${escapeHtml(groupLabel)} (urutan #${rankNum} dari ${groupTotal})">★ ${escapeHtml(flagTxt)} (${rankNum}/${groupTotal})</span>`
+            : '';
           return `
             <div class="result-item ${isSel ? 'selected' : ''}" data-idx="${origIdx}">
               <div class="result-top">
@@ -4120,6 +4127,7 @@
               <div class="result-meta">
                 <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
                   ${rankBadge}
+                  ${midBadge}
                   ${ringBadge}
                   <span class="${pillCls}">${escapeHtml(r.engine)}</span>
                   ${ringSkipBadge}
@@ -4173,10 +4181,12 @@
     /* =====================================================================
        Export Excel (.xlsx) & CSV
     ===================================================================== */
-    function computeNearestRanks(results) {
+    function computeRankingInfo(results) {
       const metric = $('selMetric') ? $('selMetric').value : 'distance';
       const groups = new Map();
       const ranks = new Array(results.length).fill('');
+      const flags = new Array(results.length).fill('');
+      const groupTotals = new Array(results.length).fill('');
       results.forEach((r, idx) => {
         if (isNoFeResult(r)) return;
         const refKey = (r.a.ref || '').trim().toLowerCase() || '__all__';
@@ -4198,16 +4208,31 @@
           if (Math.abs(secondary) > 1e-9) return secondary;
           return x.r.straightKm - y.r.straightKm || x.idx - y.idx;
         });
+        const totalInGroup = items.length;
+        const midRank = Math.ceil(totalInGroup / 2);
         items.forEach((item, pos) => {
-          ranks[item.idx] = pos + 1;
+          const rankNum = pos + 1;
+          ranks[item.idx] = rankNum;
+          groupTotals[item.idx] = totalInGroup;
+          flags[item.idx] = rankNum === midRank ? 'Node Tengah' : '';
         });
       });
-      return ranks;
+      return { ranks, flags, groupTotals };
+    }
+
+    function computeNearestRanks(results) {
+      return computeRankingInfo(results).ranks;
     }
 
     function buildExportAoA() {
-      const ranks = computeNearestRanks(state.results);
-      const indexed = state.results.map((r, i) => ({ r, i, rank: ranks[i] }));
+      const { ranks, flags, groupTotals } = computeRankingInfo(state.results);
+      const indexed = state.results.map((r, i) => ({
+        r,
+        i,
+        rank: ranks[i],
+        flag: flags[i],
+        groupTotal: groupTotals[i],
+      }));
       indexed.sort((x, y) => {
         const rga = (x.r.a.ring || '').trim().toLowerCase();
         const rgb = (y.r.a.ring || '').trim().toLowerCase();
@@ -4228,6 +4253,8 @@
         'Ring1 (Awal)',
         'Ref Awal (A)',
         'No Urutan Terdekat',
+        'Flag Ranking',
+        'Total Node Subring',
         'Label Awal',
         'Koord Awal',
         'Lat Awal',
@@ -4249,12 +4276,14 @@
         'Remarks',
         'Link Google Maps Rute',
       ];
-      const body = indexed.map(({ r, rank }, rowIdx) => {
+      const body = indexed.map(({ r, rank, flag, groupTotal }, rowIdx) => {
         if (isNoFeResult(r)) {
           return [
             rowIdx + 1,
             r.a.ring || '',
             r.a.ref || '',
+            '',
+            '',
             '',
             r.a.label,
             r.a.raw,
@@ -4283,6 +4312,8 @@
           r.a.ring || '',
           r.a.ref || '',
           rank,
+          flag,
+          groupTotal,
           r.a.label,
           r.a.raw,
           Number(r.a.lat.toFixed(6)),
@@ -4338,12 +4369,17 @@
       const ts = new Date().toISOString().slice(0, 10);
 
       if (typeof XLSX !== 'undefined') {
-        const ws = XLSX.utils.aoa_to_sheet(aoa);
-        ws['!cols'] = [
-          { wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 19 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
+        const colWidths = [
+          { wch: 5 }, { wch: 16 }, { wch: 18 }, { wch: 19 }, { wch: 15 }, { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
           { wch: 16 }, { wch: 18 }, { wch: 20 }, { wch: 22 }, { wch: 11 }, { wch: 11 },
           { wch: 15 }, { wch: 18 }, { wch: 19 }, { wch: 19 }, { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 10 }, { wch: 14 }, { wch: 45 },
         ];
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = colWidths;
+
+        const midRows = aoa.slice(1)
+          .filter((row) => row[4] === 'Node Tengah')
+          .map((row, idx) => [idx + 1, ...row.slice(1)]);
 
         const foundResults = state.results.filter((r) => !isNoFeResult(r));
         const noFeCount = state.results.length - foundResults.length;
@@ -4382,6 +4418,7 @@
           ['Total Titik Awal Diproses', state.results.length],
           ['FE found', foundResults.length],
           ['No find FE', noFeCount],
+          ['Total Node Tengah', midRows.length],
           ['Total Kandidat Far End', state.pointsB.length],
           ['Total Jarak Rute (km)', Number(totalKm.toFixed(3))],
           ['Rata-rata Jarak Rute (km)', Number(avgKm.toFixed(3))],
@@ -4391,9 +4428,13 @@
         const wsSum = XLSX.utils.aoa_to_sheet(summaryAoA);
         wsSum['!cols'] = [{ wch: 28 }, { wch: 42 }];
 
+        const wsMid = XLSX.utils.aoa_to_sheet([aoa[0], ...midRows]);
+        wsMid['!cols'] = colWidths;
+
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Rute_Terdekat');
         XLSX.utils.book_append_sheet(wb, wsSum, 'Ringkasan');
+        XLSX.utils.book_append_sheet(wb, wsMid, 'Node_Tengah');
         XLSX.writeFile(wb, `hasil_rute_terdekat${batchSlug}_${ts}.xlsx`);
         if (!isSilent) showToast('File Excel (.xlsx) berhasil didownload!');
       } else {
@@ -4423,6 +4464,8 @@
 
     function buildKmlString() {
       const modeLbl = MODE_META[state.mode]?.label || state.mode;
+      const { ranks, flags, groupTotals } = computeRankingInfo(state.results);
+      const idxByAId = new Map(state.results.map((r, idx) => [r.a.id, idx]));
       const foundResults = state.results.filter((r) => !isNoFeResult(r));
       const matchedBIds = new Set(foundResults.map((r) => r.b.id));
       const matchedByA = new Map(state.results.map((r) => [r.a.id, r]));
@@ -4432,11 +4475,17 @@
 
       const originPlacemarks = kmlOrigins.map((a) => {
         const m = matchedByA.get(a.id);
+        const rIdx = idxByAId.get(a.id);
         const ringLine = a.ring ? `<br/><b>Ring1:</b> ${escapeHtml(a.ring)}` : '';
         const refLine = a.ref ? `<br/><b>Ref Awal:</b> ${escapeHtml(a.ref)}` : '';
         let matchLine = '';
         if (m && !isNoFeResult(m)) {
-          matchLine = `<br/><b>Remarks:</b> FE found<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ring ? ` [${escapeHtml(m.b.ring)}]` : ''}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`;
+          const rk = rIdx !== undefined ? ranks[rIdx] : '';
+          const gt = rIdx !== undefined ? groupTotals[rIdx] : '';
+          const flg = rIdx !== undefined ? flags[rIdx] : '';
+          const rankLine = rk !== '' ? `<br/><b>No Urutan Terdekat:</b> #${rk} dari ${gt}` : '';
+          const flagLine = flg ? `<br/><b>Flag Ranking:</b> ${escapeHtml(flg)}` : '';
+          matchLine = `<br/><b>Remarks:</b> FE found${rankLine}${flagLine}<br/><b>Far End Terdekat:</b> ${escapeHtml(m.b.label)}${m.b.ring ? ` [${escapeHtml(m.b.ring)}]` : ''}${m.b.ref ? ` (${escapeHtml(m.b.ref)})` : ''}<br/><b>Jarak Rute:</b> ${m.distanceKm.toFixed(2)} km<br/><b>Waktu:</b> ${Math.max(1, Math.round(m.durationMin))} mnt<br/><b>Garis Lurus:</b> ${m.straightKm.toFixed(2)} km<br/><a href="${escapeHtml(m.gmapsUrl)}">Buka Rute di Google Maps</a>`;
         } else if (m && isNoFeResult(m)) {
           matchLine = `<br/><b>Remarks:</b> No find FE (tidak ada kandidat Far End yang lolos aturan)`;
         }
@@ -4462,14 +4511,17 @@
       </Placemark>`;
       }).join('');
 
-      const ranks = computeNearestRanks(state.results);
       const routePlacemarks = state.results.map((r, idx) => {
         if (isNoFeResult(r)) return '';
         const coords = (r.geometry?.length ? r.geometry : [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]])
           .map(([lat, lng]) => `${Number(lng).toFixed(6)},${Number(lat).toFixed(6)},0`)
           .join(' ');
         const rankNum = ranks[idx];
-        const routeName = `#${rankNum} ${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`;
+        const flg = flags[idx];
+        const gt = groupTotals[idx];
+        const midTag = flg ? ' [Node Tengah]' : '';
+        const routeName = `#${rankNum}${midTag} ${r.a.label} → ${r.b.label} (${r.distanceKm.toFixed(2)} km)`;
+        const flagRow = flg ? `<br/><b>Flag Ranking:</b> ${escapeHtml(flg)}` : '';
         const ringRow = (r.a.ring || r.b.ring)
           ? `<br/><b>Ring:</b> ${escapeHtml(r.a.ring || '-')} → ${escapeHtml(r.b.ring || '-')}`
           : '';
@@ -4486,7 +4538,7 @@
       <Placemark>
         <name>${escapeXml(routeName)}</name>
         <styleUrl>${r.isFallback ? '#routeFallback' : '#routeOk'}</styleUrl>
-        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>Remarks:</b> FE found<br/><b>No Urutan Terdekat:</b> #${rankNum}${ringRow}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRingRow}${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
+        <description><![CDATA[<div style="font-family:sans-serif;font-size:12px;"><b>${escapeHtml(r.a.label)} → ${escapeHtml(r.b.label)}</b><br/><b>Remarks:</b> FE found<br/><b>No Urutan Terdekat:</b> #${rankNum} dari ${gt}${flagRow}${ringRow}${refRow}<br/><b>Jarak Rute:</b> ${r.distanceKm.toFixed(3)} km<br/><b>Garis Lurus:</b> ${r.straightKm.toFixed(3)} km<br/><b>Estimasi Waktu:</b> ${r.durationMin.toFixed(1)} menit<br/><b>Moda:</b> ${escapeHtml(r.modeLabel)} (${escapeHtml(r.engine)})${skipRingRow}${skipRow}<br/><a href="${escapeHtml(r.gmapsUrl)}">Buka Rute di Google Maps</a></div>]]></description>
         <LineString>
           <tessellate>1</tessellate>
           <coordinates>${coords}</coordinates>
