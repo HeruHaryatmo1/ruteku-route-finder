@@ -3613,6 +3613,37 @@
       }
     }
 
+    async function fetchWinnerGeometries(targets, mode, onProgress) {
+      if (!targets || !targets.length) return;
+      const isValhallaMode = mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla';
+      let idx = 0;
+      let done = 0;
+
+      if (isValhallaMode && valhallaState.cooldown <= 0) {
+        while (idx < targets.length && !state.stopRequested && valhallaState.cooldown <= 0) {
+          const r = targets[idx++];
+          const wr = await getRoadRoute(r.a, r.b, mode, true);
+          r.geometry = wr.geometry || [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
+          done++;
+          if (onProgress && (done % 3 === 0 || done === targets.length)) onProgress(done, targets.length);
+        }
+      }
+
+      if (idx < targets.length && !state.stopRequested) {
+        const runWorker = async () => {
+          while (idx < targets.length && !state.stopRequested) {
+            const cur = idx++;
+            const r = targets[cur];
+            const wr = await getRoadRoute(r.a, r.b, mode, true);
+            r.geometry = wr.geometry || [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
+            done++;
+            if (onProgress && (done % 5 === 0 || done === targets.length)) onProgress(done, targets.length);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(5, targets.length - idx) }, runWorker));
+      }
+    }
+
     /* =====================================================================
        Main Batch Calculation (Super-Fast Matrix Engine)
     ===================================================================== */
@@ -3665,8 +3696,8 @@
           const targetPointsA = batch.points;
           if (!targetPointsA.length) continue;
 
-          // Skip slow per-winner road polyline fetch on >20 pts (Valhalla) / >80 pts (OSRM) or auto-CSV/Excel (distances remain 100% real road distances!)
-          const skipWinnerGeom = (isValhallaMode ? targetPointsA.length > 20 : targetPointsA.length > 80) || (autoContinue && autoSaveFmt !== 'kmz' && autoSaveFmt !== 'none');
+          // Always fetch real road-route polylines on normal runs & KMZ exports (skip only on non-KMZ auto-save batches)
+          const skipWinnerGeom = autoContinue && autoSaveFmt !== 'kmz' && autoSaveFmt !== 'none';
           const batchResultsSlot = new Array(targetPointsA.length).fill(null);
           state.lastRunLabel = batch.label;
           state.lastRunSlug = batch.slug;
@@ -3897,23 +3928,13 @@
 
           const batchResults = batchResultsSlot.filter(Boolean);
 
-          // Step 3: Fetch winning route road geometry ONLY for small batches (<=20 Valhalla / <=80 OSRM) or KMZ auto-save
-          const winnersNeedingGeom = batchResults.filter((r) => !r.noFe && !r.geometry);
+          // Step 3: Fetch real winning road-route polylines (Valhalla while healthy, 5 parallel OSRM workers otherwise)
+          const winnersNeedingGeom = batchResults.filter((r) => !r.noFe && (!r.geometry || r.geometry.length <= 2));
           if (winnersNeedingGeom.length > 0 && !skipWinnerGeom && !state.stopRequested) {
-            $('progressLabel').textContent = `${bPrefix}Menggambar jalur peta (${winnersNeedingGeom.length} rute)...`;
-            const geomConcurrency = isValhallaMode && valhallaState.cooldown <= 0 ? 1 : 5;
-            let gIdx = 0;
-            const runGeomWorker = async () => {
-              while (gIdx < winnersNeedingGeom.length && !state.stopRequested) {
-                const r = winnersNeedingGeom[gIdx++];
-                const wr = await getRoadRoute(r.a, r.b, mode, true);
-                r.geometry = wr.geometry || [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
-                if (gIdx % 5 === 0 || gIdx === winnersNeedingGeom.length) {
-                  $('progressSub').textContent = `Ambil bentuk jalan ${gIdx}/${winnersNeedingGeom.length}...`;
-                }
-              }
-            };
-            await Promise.all(Array.from({ length: geomConcurrency }, runGeomWorker));
+            $('progressLabel').textContent = `${bPrefix}Menggambar jalur rute jalan (${winnersNeedingGeom.length} rute)...`;
+            await fetchWinnerGeometries(winnersNeedingGeom, mode, (done, total) => {
+              $('progressSub').textContent = `Ambil bentuk jalan ${done}/${total}...`;
+            });
           }
           // Ensure every matched result has a valid fallback line for map/KMZ
           for (let i = 0; i < batchResults.length; i++) {
@@ -4619,6 +4640,11 @@
     async function exportKmz(silent = false) {
       const isSilent = silent === true;
       if (!state.results.length) return;
+      const missingGeom = state.results.filter((r) => !isNoFeResult(r) && (!r.geometry || r.geometry.length <= 2));
+      if (missingGeom.length > 0) {
+        if (!isSilent) showToast(`Mengambil rute jalan raya untuk ${missingGeom.length} jalur KMZ...`, 3500);
+        await fetchWinnerGeometries(missingGeom, state.mode);
+      }
       const kml = buildKmlString();
       const ts = new Date().toISOString().slice(0, 10);
       const base = (state.fileName || 'rute_terdekat').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_');
