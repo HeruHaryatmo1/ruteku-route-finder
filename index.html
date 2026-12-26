@@ -3616,10 +3616,12 @@
     async function fetchWinnerGeometries(targets, mode, onProgress) {
       if (!targets || !targets.length) return;
       const isValhallaMode = mode === 'motorcycle_valhalla' || mode === 'car_notoll_valhalla';
+      const osrmProfile = mode === 'foot_osrm' ? 'foot' : 'driving';
+      const useFastOsrmGeom = isValhallaMode && targets.length > 30;
       let idx = 0;
       let done = 0;
 
-      if (isValhallaMode && valhallaState.cooldown <= 0) {
+      if (isValhallaMode && !useFastOsrmGeom && valhallaState.cooldown <= 0) {
         while (idx < targets.length && !state.stopRequested && valhallaState.cooldown <= 0) {
           const r = targets[idx++];
           const wr = await getRoadRoute(r.a, r.b, mode, true);
@@ -3634,13 +3636,22 @@
           while (idx < targets.length && !state.stopRequested) {
             const cur = idx++;
             const r = targets[cur];
-            const wr = await getRoadRoute(r.a, r.b, mode, true);
-            r.geometry = wr.geometry || [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
+            let geom = null;
+            if (useFastOsrmGeom) {
+              try {
+                const wr = await routeOSRM(r.a, r.b, 'driving', true);
+                geom = wr.geometry;
+              } catch (_) {}
+            } else {
+              const wr = await getRoadRoute(r.a, r.b, isValhallaMode ? 'car_osrm' : mode, true);
+              geom = wr.geometry;
+            }
+            r.geometry = geom || [[r.a.lat, r.a.lng], [r.b.lat, r.b.lng]];
             done++;
             if (onProgress && (done % 5 === 0 || done === targets.length)) onProgress(done, targets.length);
           }
         };
-        await Promise.all(Array.from({ length: Math.min(5, targets.length - idx) }, runWorker));
+        await Promise.all(Array.from({ length: Math.min(8, targets.length - idx) }, runWorker));
       }
     }
 
